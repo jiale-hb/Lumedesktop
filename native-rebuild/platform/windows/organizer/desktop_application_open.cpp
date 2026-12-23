@@ -71,7 +71,12 @@ struct ProcessToken {
     ~ProcessToken() { if (handle) CloseHandle(handle); }
 };
 
-bool DesktopToken(HANDLE process, LUID& logon) {
+struct DesktopIdentity {
+    LUID logon{};
+    DWORD integrity = 0;
+};
+
+bool DesktopToken(HANDLE process, DesktopIdentity& identity) {
     ProcessToken token;
     if (!OpenProcessToken(process, TOKEN_QUERY, &token.handle) || IsTokenRestricted(token.handle)) return false;
     TOKEN_STATISTICS statistics{};
@@ -80,18 +85,22 @@ bool DesktopToken(HANDLE process, LUID& logon) {
     if (!GetTokenInformation(token.handle, TokenStatistics, &statistics, sizeof(statistics), &size) ||
         !GetTokenInformation(token.handle, TokenIntegrityLevel, label, sizeof(label), &size)) return false;
     const auto sid = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(label)->Label.Sid;
-    if (!IsValidSid(sid) || *GetSidSubAuthorityCount(sid) != 1 ||
-        *GetSidSubAuthority(sid, 0) != SECURITY_MANDATORY_MEDIUM_RID) return false;
-    logon = statistics.AuthenticationId;
+    if (!IsValidSid(sid) || *GetSidSubAuthorityCount(sid) != 1) return false;
+    identity.logon = statistics.AuthenticationId;
+    identity.integrity = *GetSidSubAuthority(sid, 0);
     return true;
 }
 
 bool SameDesktopLogon(DWORD pid) {
-    LUID current{}, explorer{};
+    // Shell automation is only safe when Explorer runs at the same integrity
+    // level as this process. With UAC disabled both sides run at high
+    // integrity instead of the usual medium Explorer level.
+    DesktopIdentity current{}, explorer{};
     if (!DesktopToken(GetCurrentProcess(), current)) return false;
     ProcessToken process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)};
     return process.handle && DesktopToken(process.handle, explorer) &&
-        current.LowPart == explorer.LowPart && current.HighPart == explorer.HighPart;
+        current.logon.LowPart == explorer.logon.LowPart && current.logon.HighPart == explorer.logon.HighPart &&
+        current.integrity == explorer.integrity;
 }
 
 bool DesktopShell(DWORD pid, ComPtr<IShellDispatch2>& shell) {
