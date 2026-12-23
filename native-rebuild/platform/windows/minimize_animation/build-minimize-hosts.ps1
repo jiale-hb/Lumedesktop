@@ -15,6 +15,15 @@ $install = if (Test-Path -LiteralPath $vswhere) {
 if (-not $install -and (Test-Path -LiteralPath 'C:\BuildTools\VC\Auxiliary\Build\vcvarsall.bat')) {
     $install = 'C:\BuildTools'
 }
+# Fallback: vswhere only reports installer-registered instances. Non-standard
+# install locations or a missing instance registry leave $install empty.
+# Prefer a space-free path because this script shells out via cmd /d /s /c,
+# which strips the outer quote pair and truncates paths containing spaces.
+if (-not $install -or -not (Test-Path -LiteralPath (Join-Path $install 'VC\Auxiliary\Build'))) {
+    foreach ($candidate in @('D:\VS2026', 'D:\visual studio\18\Insiders', 'C:\Program Files\Microsoft Visual Studio\2022\Community', 'C:\Program Files\Microsoft Visual Studio\2022\BuildTools')) {
+        if (Test-Path -LiteralPath (Join-Path $candidate 'VC\Auxiliary\Build\vcvarsall.bat')) { $install = $candidate; break }
+    }
+}
 $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
 if (-not (Test-Path -LiteralPath $vcvars)) { throw 'Existing MSVC x86/x64 build tools are required; this script does not install them.' }
 $bitsList = if ($Architecture -eq 'Both') { @('32','64') } else { @($Architecture) }

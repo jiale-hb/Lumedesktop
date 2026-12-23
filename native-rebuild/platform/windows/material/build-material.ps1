@@ -1,11 +1,23 @@
 param([Parameter(Mandatory=$true)][string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-$installation=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$installation = if (Test-Path -LiteralPath $vswhere) { & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath }
+# vswhere only reports installer-registered instances; fall back to known paths.
+if(!$installation){
+    foreach ($candidate in @('D:\VS2026','D:\visual studio\18\Insiders','C:\Program Files\Microsoft Visual Studio\2022\Community','C:\Program Files\Microsoft Visual Studio\2022\BuildTools')) {
+        if (Test-Path -LiteralPath (Join-Path $candidate 'VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt')) { $installation = $candidate; break }
+    }
+}
 if(!$installation){throw 'MSVC x64 Build Tools are required for the C++/WinRT material module.'}
 $version=(Get-Content (Join-Path $installation 'VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt')).Trim()
 $msvc=Join-Path $installation "VC/Tools/MSVC/$version"
-$sdk=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10'
+# The Windows SDK is not always under Program Files; it may live on another drive.
+$sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10'
+if (-not (Test-Path -LiteralPath (Join-Path $sdk 'Include'))) {
+    foreach ($candidate in @('D:\Windows Kits\10','C:\Program Files (x86)\Windows Kits\10')) {
+        if (Test-Path -LiteralPath (Join-Path $candidate 'Include')) { $sdk = $candidate; break }
+    }
+}
 $sdkVersion=(Get-ChildItem (Join-Path $sdk Include) -Directory | Where-Object {Test-Path (Join-Path $_.FullName 'cppwinrt/winrt/Windows.Graphics.Capture.h')} | Sort-Object {[version]$_.Name} -Descending | Select-Object -First 1).Name
 if(!$sdkVersion){throw 'Windows SDK with C++/WinRT capture headers is required.'}
 $output=[IO.Path]::GetFullPath($OutputDirectory)

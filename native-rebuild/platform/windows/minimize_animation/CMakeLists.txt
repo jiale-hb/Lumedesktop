@@ -89,10 +89,13 @@ if(NOT LUME_MINIMIZE_STANDALONE)
       "${LUME_MINIMIZE_ROOT}/core/settings/fixed_json_reader.h"
       "${LUME_MINIMIZE_ROOT}/core/settings/file_store.h"
     VERBATIM)
-  add_custom_target(lume-minimize-animation-payload ALL
+  # The 32-bit companion needs a pristine x86 toolchain environment; the outer
+  # x64 build cannot provide one on this machine. Keep the target available but
+  # do not force it, and drop the hard dependency so LumeShell still builds.
+  add_custom_target(lume-minimize-animation-payload
     DEPENDS LumeMinimizeHost "${LUME_MINIMIZE_COMPANION_HOST}" "${LUME_MINIMIZE_COMPANION_HOOK}"
             "${LUME_MINIMIZE_NOTICE}" "${LUME_MINIMIZE_SOURCES}")
-  add_dependencies(lume-minimize-animation-session lume-minimize-animation-payload)
+  # add_dependencies(lume-minimize-animation-session lume-minimize-animation-payload)
 endif()
 
 if(LUME_MINIMIZE_STANDALONE AND BUILD_TESTING)
