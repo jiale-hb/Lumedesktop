@@ -111,6 +111,11 @@ int main() {
     o.visible = true; resumed.Confirm(Change::RestoreOnStop, o);
     Check(resumed.Settings().manuallyHidden, "unload preserves manual preference for next enable");
 
+    Policy leftover(Enabled());
+    o = {}; o.visible = false;
+    Check(leftover.Attached(o) == Change::ShowManually,
+          "hidden icons left by a killed process are shown again on attach");
+
     Policy rollover(Enabled());
     o = {}; o.now = 100; o.lastInput = std::numeric_limits<std::uint32_t>::max() - 4899;
     ConfirmHide(rollover, o);

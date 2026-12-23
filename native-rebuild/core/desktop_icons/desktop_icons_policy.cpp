@@ -20,8 +20,11 @@ bool Policy::Configure(const Preferences& preferences) noexcept {
 }
 void Policy::Detached() noexcept { autoHidden_ = false; }
 Change Policy::Attached(const Observation& o) const noexcept {
-    return preferences_.enabled && preferences_.manuallyHidden && o.available && o.visible
-        ? Change::HideManually : Change::None;
+    if (!preferences_.enabled || !o.available) return Change::None;
+    if (preferences_.manuallyHidden) return o.visible ? Change::HideManually : Change::None;
+    // Nothing asked for hidden icons, yet the desktop reports them hidden: a
+    // previous run was killed before it could restore them. Show them again.
+    return !o.visible ? Change::ShowManually : Change::None;
 }
 Change Policy::ManualToggle(const Observation& o) const noexcept {
     if (!preferences_.enabled || !o.available) return Change::None;
