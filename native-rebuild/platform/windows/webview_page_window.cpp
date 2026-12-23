@@ -44,9 +44,11 @@ constexpr UINT kWallpaperDropMessage = WM_APP + 25;
 constexpr UINT kApplicationCommandMessage = WM_APP + 26;
 constexpr UINT kLifecycleCleanupMessage = WM_APP + 27;
 constexpr UINT kMusicDropMessage = WM_APP + 28;
+constexpr UINT kProcessFailedMessage = WM_APP + 29;
 constexpr UINT_PTR kStartupTimeout = 1;
 constexpr UINT_PTR kCleanupTimeout = 2;
 constexpr UINT_PTR kIntegrityPoll = 3;
+constexpr UINT_PTR kRecoveryReloadTimer = 4;
 constexpr UINT kMaxDroppedFiles = 32;
 constexpr auto kWebView3Id = L"{A0D6DF20-3B92-416D-AA0C-437A9C727857}";
 constexpr auto kController2Id = L"{c979903e-d4ca-4228-92eb-47ee3fa96eab}";
@@ -236,8 +238,12 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
         ApplyLifecycleActions(actions);
         if(show && actions.empty() && ready) Post(L"{\"version\":1,\"type\":\"visibility\",\"visible\":true}");
     }
-    EventRegistrationToken messageToken{}, navigationToken{}, popupToken{}, completedToken{};
+    EventRegistrationToken messageToken{}, navigationToken{}, popupToken{}, completedToken{}, processFailedToken{};
     bool messageRegistered = false, navigationRegistered = false, popupRegistered = false, completedRegistered = false;
+    bool processFailedRegistered = false;
+    unsigned processFailedRestarts = 0;
+    unsigned environmentRebuilds = 0;
+    ULONGLONG lastRecoveryReload = 0;
     EventRegistrationToken fontResourceToken{};
     bool fontResourceRegistered = false, fontFilterRegistered = false;
 
@@ -253,12 +259,14 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
         if (hwnd) KillTimer(hwnd, kStartupTimeout);
         if (hwnd) KillTimer(hwnd, kCleanupTimeout);
         if (hwnd) KillTimer(hwnd, kIntegrityPoll);
+        if (hwnd) KillTimer(hwnd, kRecoveryReloadTimer);
         integrityTask.reset();
         if (view) {
             if (messageRegistered) view->remove_WebMessageReceived(messageToken);
             if (navigationRegistered) view->remove_NavigationStarting(navigationToken);
             if (popupRegistered) view->remove_NewWindowRequested(popupToken);
             if (completedRegistered) view->remove_NavigationCompleted(completedToken);
+            if (processFailedRegistered) view->remove_ProcessFailed(processFailedToken);
             if (fontResourceRegistered) view->remove_WebResourceRequested(fontResourceToken);
             if (fontFilterRegistered) view->RemoveWebResourceRequestedFilter(kMusicFontFilter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
         }
@@ -286,6 +294,7 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
         swprintf(hex, 24, L" (0x%08lX)", static_cast<unsigned long>(code));
         error = std::wstring(description) + hex + L"\n"+hint+L"\n按 Alt+F4 关闭窗口。";
         if(verification)std::cerr<<"WebView startup failed hr=0x"<<std::hex<<static_cast<unsigned long>(code)<<std::dec<<'\n';
+        diag::Log("webview-startup", "failed hr=" + std::to_string(static_cast<long>(static_cast<unsigned long>(code))));
         Startup("failed");
         if (controller) controller->put_IsVisible(FALSE);
         if (hwnd) {
@@ -663,12 +672,44 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
                     " webErr=" + std::to_string(static_cast<int>(errStatus)));
                 if(const auto self=weak.lock()){
                     self->Startup(success?"navigation-complete":"navigation-failed");
-                    if(!success)self->Fail(L"界面资源加载失败", E_FAIL);
+                    if(success){
+                        self->processFailedRestarts=0;
+                        self->environmentRebuilds=0;
+                        self->lastRecoveryReload=0;
+                    }else if(self->processFailedRestarts>0&&self->processFailedRestarts<3&&self->hwnd&&self->view){
+                        // A navigation that fails while recovering from a dead
+                        // process is expected; retry from a timer before giving up.
+                        ++self->processFailedRestarts;
+                        self->ScheduleRecoveryReload(700);
+                        diag::Log("webview-startup", "retrying reload after failed navigation");
+                    }else if(self->environmentRebuilds<2&&self->hwnd){
+                        // Reloading did not bring the page back; rebuild the
+                        // whole environment instead of leaving a dead view.
+                        ++self->environmentRebuilds;
+                        diag::Log("webview-startup", "recreating environment after failed navigation");
+                        self->RecreateEnvironment();
+                    }else if(!success){
+                        self->Fail(L"界面资源加载失败", E_FAIL);
+                    }
                 }
                 return S_OK;
             });
         hr = view->add_NavigationCompleted(completed.Get(), &completedToken);
         if (FAILED(hr)) { Fail(L"无法监听页面加载", hr); return; } completedRegistered = true;
+        auto processFailed = Handler<ICoreWebView2ProcessFailedEventHandler, ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*>(
+            L"{79e0aea4-990b-42d9-aa1d-0fcc2e5bc7f1}", [weak](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) {
+                COREWEBVIEW2_PROCESS_FAILED_KIND kind = COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED;
+                if (args) args->get_ProcessFailedKind(&kind);
+                diag::Log("webview-startup", "process-failed kind=" + std::to_string(static_cast<int>(kind)));
+                // Recover outside the COM event callback: rebuilding the
+                // environment synchronously here re-enters WebView2.
+                if (const auto self = weak.lock())
+                    if (self->hwnd && !self->closing)
+                        PostMessageW(self->hwnd, kProcessFailedMessage, static_cast<WPARAM>(kind), 0);
+                return S_OK;
+            });
+        hr = view->add_ProcessFailed(processFailed.Get(), &processFailedToken);
+        if (FAILED(hr)) { Fail(L"无法监听页面进程状态", hr); return; } processFailedRegistered = true;
         Layout(); controller->put_IsVisible(TRUE);
         hr = view->Navigate(kPageUrl);
         if (FAILED(hr)) Fail(L"无法打开 Lume 页面", hr);
@@ -689,8 +730,6 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
     void CompleteIntegrity() {
         if(closing||!integrityTask||!integrityTask->done.load())return;
         const auto integrity=integrityTask->result;integrityTask.reset();KillTimer(hwnd,kIntegrityPoll);
-        const auto directory=ExecutableDirectory();
-        const auto profile=ProfileDirectory(verification);
         if(integrity.directory.empty()){
             if(verification)std::cerr<<"UI integrity failed: "<<std::filesystem::path(integrity.failedFile).u8string()
                 <<" damaged="<<integrity.damaged<<'\n';
@@ -702,8 +741,18 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
         Startup(integrity.recovered?"ui-recovered":"ui-verified");
         diag::Log("webview-startup",std::string(integrity.recovered?"ui-recovered":"ui-verified")+
             " files="+std::to_string(BuiltUiManifest().size())+" damaged="+std::to_string(integrity.damaged));
-        loader = LoadLibraryExW((directory / L"WebView2Loader.dll").c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!loader) { Fail(L"无法加载 WebView2Loader.dll", HRESULT_FROM_WIN32(GetLastError())); return; }
+        StartEnvironment();
+    }
+    // Split out of CompleteIntegrity so that a dead browser process can rebuild
+    // the whole WebView2 environment without repeating the UI integrity check.
+    void StartEnvironment() {
+        if (closing) return;
+        const auto directory = ExecutableDirectory();
+        const auto profile = ProfileDirectory(verification);
+        if (!loader) {
+            loader = LoadLibraryExW((directory / L"WebView2Loader.dll").c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if (!loader) { Fail(L"无法加载 WebView2Loader.dll", HRESULT_FROM_WIN32(GetLastError())); return; }
+        }
         using CreateEnvironment = HRESULT(STDAPICALLTYPE*)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions*, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
         auto address = GetProcAddress(loader, "CreateCoreWebView2EnvironmentWithOptions");
         CreateEnvironment create = nullptr; static_assert(sizeof(create) == sizeof(address));
@@ -713,6 +762,7 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
         if(!SetTimer(hwnd,kStartupTimeout,15000,nullptr)){
             Fail(L"无法初始化界面启动期限",HRESULT_FROM_WIN32(GetLastError()));return;
         }
+        startupAt = GetTickCount64();
         // Strong ownership during asynchronous creation; event subscriptions below use weak ownership.
         auto environmentReady = Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*>(
             L"{4e8a3389-c9d8-4bd2-b6b5-124fee6cc14d}", [self = shared_from_this()](HRESULT result, ICoreWebView2Environment* created) {
@@ -764,6 +814,64 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
         const auto hr = create(browserFolder.empty() ? nullptr : browserFolder.c_str(),
             profile.c_str(), options.Get(), environmentReady.Get());
         if (FAILED(hr)) Fail(L"无法创建 WebView2 Environment", hr);
+    }
+    void ScheduleRecoveryReload(unsigned delayMs) {
+        if (closing || !hwnd || !view) return;
+        lastRecoveryReload = GetTickCount64();
+        SetTimer(hwnd, kRecoveryReloadTimer, delayMs, nullptr);
+    }
+    // Last-resort recovery: the old browser process may be gone or stuck, so
+    // drop every WebView2 object and build a fresh environment from scratch.
+    void RecreateEnvironment() {
+        if (closing) return;
+        processFailedRegistered = false;
+        suspendInFlight = false;
+        if (controller) controller->Close();
+        memoryView.Reset(); lifecycleView.Reset();
+        view.Reset(); controller.Reset(); environment.Reset();
+        StartEnvironment();
+    }
+    void TryRecreateOrFail() {
+        if (environmentRebuilds >= 2) {
+            Fail(L"页面环境反复崩溃", HRESULT_FROM_WIN32(ERROR_RESTART_APPLICATION));
+            return;
+        }
+        ++environmentRebuilds;
+        diag::Log("webview-startup", "recreating environment after failed recovery");
+        RecreateEnvironment();
+    }
+    // Recover instead of leaving the settings window blank after a WebView2
+    // process dies (observed on 2026-12-04: processes collapsed 7 -> 1 and the
+    // UI stayed dead until the app was restarted).
+    void HandleProcessFailed(COREWEBVIEW2_PROCESS_FAILED_KIND kind) {
+        if (closing) return;
+        switch (kind) {
+        case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
+        case COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED:
+        case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE: {
+            // One crash can raise this event more than once in quick succession.
+            // Reloading at once can abort the replacement renderer, so wait for
+            // the old process to settle and reload from a timer.
+            if (GetTickCount64() - lastRecoveryReload < 1500) return;
+            if (!view || processFailedRestarts >= 3) {
+                TryRecreateOrFail();
+                return;
+            }
+            ++processFailedRestarts;
+            diag::Log("webview-startup", "reloading after renderer failure");
+            ScheduleRecoveryReload(900);
+            return;
+        }
+        case COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED:
+            // The old browser process is gone: rebuild the environment.
+            diag::Log("webview-startup", "recreating environment after browser exit");
+            TryRecreateOrFail();
+            return;
+        default:
+            // Utility/GPU/sandbox-helper exits are restarted on demand by
+            // Chromium; nothing to do here.
+            return;
+        }
     }
 };
 
@@ -842,9 +950,16 @@ LRESULT CALLBACK WebViewPageWindow::WindowProc(HWND hwnd, UINT message, WPARAM w
             ReleaseCapture(); SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
         }
         return 0;
+    case kProcessFailedMessage:
+        state->HandleProcessFailed(static_cast<COREWEBVIEW2_PROCESS_FAILED_KIND>(wparam));
+        return 0;
     case WM_TIMER:
         if(wparam==kIntegrityPoll)state->CompleteIntegrity();
         else if(wparam==kCleanupTimeout){KillTimer(hwnd,kCleanupTimeout);state->ApplyLifecycleActions(state->lifecycle.OnCleanupTimeout());}
+        else if(wparam==kRecoveryReloadTimer){
+            KillTimer(hwnd,kRecoveryReloadTimer);
+            if(!state->closing&&state->view){state->lastRecoveryReload=GetTickCount64();state->view->Reload();}
+        }
         else if (wparam == kStartupTimeout && !state->ready) state->Fail(L"界面初始化超时", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
         return 0;
     case WM_ERASEBKGND: return 1;
