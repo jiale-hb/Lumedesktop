@@ -11,6 +11,7 @@
 #include "platform/windows/ui_integrity.h"
 #include "platform/windows/diagnostics/runtime_log.h"
 #include <WebView2.h>
+#include <WebView2EnvironmentOptions.h>
 #include <shlobj.h>
 #include <shellscalingapi.h>
 #include "platform/windows/rounded_window_surface.h"
@@ -656,6 +657,10 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
         auto completed = Handler<ICoreWebView2NavigationCompletedEventHandler, ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*>(
             L"{d33a35bf-1c49-4f98-93ab-006e0533fe1c}", [weak](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* args) {
                 BOOL success = FALSE; args->get_IsSuccess(&success);
+                COREWEBVIEW2_WEB_ERROR_STATUS errStatus = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+                args->get_WebErrorStatus(&errStatus);
+                diag::Log("webview-startup", std::string(success ? "navigation-complete" : "navigation-failed") +
+                    " webErr=" + std::to_string(static_cast<int>(errStatus)));
                 if(const auto self=weak.lock()){
                     self->Startup(success?"navigation-complete":"navigation-failed");
                     if(!success)self->Fail(L"界面资源加载失败", E_FAIL);
@@ -726,7 +731,38 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
                 if (FAILED(hr)) self->Fail(L"无法创建页面窗口", hr);
                 return S_OK;
             });
-        const auto hr = create(nullptr, profile.c_str(), nullptr, environmentReady.Get());
+        // Optional override for diagnosing Runtime-specific startup failures:
+        // LUME_WEBVIEW2_BROWSER_FOLDER points at a specific Runtime folder (the
+        // same as CreateCoreWebView2EnvironmentWithOptions' browserExecutableFolder).
+        std::wstring browserFolder;
+        {
+            wchar_t value[1024]{};
+            const auto length = GetEnvironmentVariableW(L"LUME_WEBVIEW2_BROWSER_FOLDER", value, 1024);
+            if (length && length < 1024) browserFolder.assign(value, length);
+        }
+        // Browser-process arguments through the proper options object. The
+        // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS environment variable is not
+        // picked up by this LoadLibrary-based environment creation path.
+        std::wstring browserArgs;
+        {
+            wchar_t value[2048]{};
+            const auto length = GetEnvironmentVariableW(L"LUME_WEBVIEW2_BROWSER_ARGUMENTS", value, 2048);
+            if (length && length < 2048) browserArgs.assign(value, length);
+        }
+        // Elevated hosts (UAC disabled or a high-integrity token): after the
+        // December 2026 system updates the sandboxed WebView2 renderer can no
+        // longer be launched from a high-integrity parent. Navigation then
+        // fails with CONNECTION_ABORTED (webErr=9) and no renderer process is
+        // created. Disabling the sandbox restores rendering for that case.
+        if (browserArgs.empty() && IsUserAnAdmin())
+            browserArgs = L"--no-sandbox --disable-gpu-sandbox";
+        Microsoft::WRL::ComPtr<CoreWebView2EnvironmentOptions> options;
+        if (!browserArgs.empty()) {
+            options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+            if (options) options->put_AdditionalBrowserArguments(browserArgs.c_str());
+        }
+        const auto hr = create(browserFolder.empty() ? nullptr : browserFolder.c_str(),
+            profile.c_str(), options.Get(), environmentReady.Get());
         if (FAILED(hr)) Fail(L"无法创建 WebView2 Environment", hr);
     }
 };
