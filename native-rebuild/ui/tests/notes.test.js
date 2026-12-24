@@ -48,7 +48,9 @@ test("notes commands and host messages are strictly validated", () => {
   assert.equal(validNotesMessage({ version: 1, type: "notes-focus", id: "n-1" }), true);
   assert.equal(validNotesMessage({ version: 1, type: "notes-focus", id: "../x" }), false);
   assert.equal(validNotesMessage({ version: 1, type: "notes-close" }), true);
-  assert.equal(validHostMessage({ version: 1, type: "notes-chunk", id: "n-1", index: 3 }), false, "the manager only receives the summary");
+  // The in-page work log reads and saves the dated note through these replies.
+  assert.equal(validHostMessage({ version: 1, type: "notes-chunk", id: "n-1", index: 3 }), true);
+  assert.equal(validHostMessage({ version: 1, type: "notes-note", id: "n-1", title: "t", body: "b", date: "", createdAt: 1, updatedAt: 2 }), true);
   const posted = [], bridge = createBridge({ postMessage: (value) => posted.push(value) });
   assert.equal(bridge.notes("create"), true);
   assert.deepEqual(posted[0], { version: 1, scope: "notes", action: "create" });

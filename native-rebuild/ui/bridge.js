@@ -17,6 +17,7 @@ import {validMusicOnlineCommand,validMusicOnlineMessage} from './music-online.js
 import {validMusicLibraryCommand,validMusicLibraryMessage} from './music-library.js';
 import {validMusicDesktopCommand,validMusicDesktopMessage} from './music-desktop.js';
 import {validNotesCommand,validNotesMessage} from './notes.js';
+import {validWorkLogOpen} from './worklog.js';
 import {validRadialShortcut,validRadialState} from './radial.js';
 import {validDockState,validDockSummonMode,validDockSummonShortcut} from './dock.js';
 import {validIslandState,validIslandPreview} from './dynamic-island.js';
@@ -382,6 +383,8 @@ export function validHostMessage(m) {
   if (m.type === "music-library-state") return validMusicLibraryMessage(m);
   if (m.type === "music-desktop-state") return validMusicDesktopMessage(m);
   if (m.type === "notes-state") return validNotesMessage(m);
+  if (m.type === "notes-note" || m.type === "notes-update" || m.type === "notes-chunk") return validNotesMessage(m);
+  if (m.type === "worklog-open") return validWorkLogOpen(m);
   if (m.type === "music-fonts-state") return validMusicFontMessage(m);
   if (m.type === "music-font-assets-state") return validMusicFontAssetMessage(m);
   if (m.type === "music-background-catalog") return validMusicBackgroundCatalogMessage(m);

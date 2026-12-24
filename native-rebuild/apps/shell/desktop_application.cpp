@@ -438,7 +438,7 @@ struct DesktopApplication::State {
                 // lazily from Restore(), after the constructor has completed.
                 session->BindNotes(platform::windows::CalendarNotesPort{
                     [this]{return notes.DatedDays();},
-                    [this](const std::string& day){if(!exiting)notes.OpenNoteForDay(day);}});
+                    [this](const std::string& day){if(!exiting)OpenWorkLog(day);}});
                 return session;},
             [](const CalendarSession& session){return session.Snapshot().enabled;}),
         todayTodo(instance,this->options.todayTodoPreferencesPath,
@@ -754,6 +754,19 @@ struct DesktopApplication::State {
             musicCommands.push_back(*musicCommand);
             Wake();
         }
+    }
+    // Calendar work-log entry: edit the day's note inside the manager page
+    // instead of opening the separate notes window, which needs a second
+    // WebView2 control that cannot start on elevated Windows sessions.
+    void OpenWorkLog(const std::string& day) {
+        if(exiting)return;
+        const auto id=notes.PrepareDayNote(day);
+        if(id.empty())return;
+        lume::platform::windows::diag::Log("notes", "worklog-open "+day+" id="+id);
+        const auto json=std::string("{\"version\":1,\"type\":\"worklog-open\",\"date\":\"")+day+"\",\"id\":\""+id+"\"}";
+        window.Present();
+        Post(std::wstring(json.begin(),json.end()));
+        Wake();
     }
     std::optional<std::vector<std::wstring>> NotesReply(std::wstring_view message) {
         if(!options.notesVisible)return {};

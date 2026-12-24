@@ -588,28 +588,33 @@ struct NotesSession::Impl {
                 out.push_back(note.date);
         return out;
     }
+    // Find the newest note of a day, creating an empty dated note when the day has none.
+    std::string PrepareDayNote(const std::string &day) {
+        if (stopped || options.verification || day.empty() || !notes::ValidDate(day))
+            return {};
+        // state.notes is ordered newest first, so the first match is the latest note of that day.
+        for (const auto &note : state.notes)
+            if (note.date == day) return note.id;
+        if (state.notes.size() >= notes::MaxNotes) { error = "limit"; return {}; }
+        auto candidate = state;
+        notes::Note note;
+        note.id = NewId();
+        note.date = day;
+        note.title = "工作记录 " + day;
+        note.createdAt = note.updatedAt = now();
+        candidate.notes.push_back(note);
+        const auto created = note.id;
+        if (!Commit(std::move(candidate)))
+            return {};
+        lume::platform::windows::diag::Log("notes", "created dated note for " + day);
+        return created;
+    }
     // Open the newest note of a day, creating an empty dated note when the day has none.
     bool OpenNoteForDay(const std::string &day) {
         if (stopped || options.verification || day.empty() || !notes::ValidDate(day))
             return false;
-        // state.notes is ordered newest first, so the first match is the latest note of that day.
-        std::string id;
-        for (const auto &note : state.notes)
-            if (note.date == day) { id = note.id; break; }
-        if (id.empty()) {
-            if (state.notes.size() >= notes::MaxNotes) { error = "limit"; return false; }
-            auto candidate = state;
-            notes::Note note;
-            note.id = NewId();
-            note.date = day;
-            note.createdAt = note.updatedAt = now();
-            candidate.notes.push_back(note);
-            const auto created = note.id;
-            if (!Commit(std::move(candidate)))
-                return false;
-            id = created;
-            lume::platform::windows::diag::Log("notes", "created dated note for " + day);
-        }
+        const auto id = PrepareDayNote(day);
+        if (id.empty()) return false;
         lume::platform::windows::diag::Log("notes", "open-day " + day + " id=" + id);
         if (page.IsOpen())
             page.Post(Ascii(Json{{"version", 1}, {"type", "notes-focus"}, {"id", id}}.dump()));
@@ -674,6 +679,7 @@ bool NotesSession::Active() const { return impl_->Running() || impl_->page.IsOpe
 bool NotesSession::OpenWindow() { return impl_->OpenWindow(); }
 std::vector<std::string> NotesSession::DatedDays() const { return impl_->DatedDays(); }
 bool NotesSession::OpenNoteForDay(const std::string &day) { return impl_->OpenNoteForDay(day); }
+std::string NotesSession::PrepareDayNote(const std::string &day) { return impl_->PrepareDayNote(day); }
 std::wstring NotesSession::State() const { return impl_->State(); }
 bool NotesSession::Running() const { return impl_->Running(); }
 HWND NotesSession::Handle() const { return impl_->Handle(); }

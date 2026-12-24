@@ -1551,3 +1551,97 @@ input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus
     --card-columns: 2;
   }
 }
+
+/* Work log editor opened from the desktop calendar's 工作记录 entry. */
+.worklog-modal {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  width: min(620px, calc(100% - 44px));
+  max-width: none;
+  max-height: calc(100% - 44px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 28px;
+  background: rgba(26, 36, 52, 0.52);
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(24px) saturate(1.2);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  color: rgba(255, 255, 255, 0.94);
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  letter-spacing: 0;
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+.worklog-modal::backdrop { background: rgba(7, 14, 26, 0.28); }
+.worklog-modal[open] { animation: lume-modal-appear 200ms cubic-bezier(0.16, 1, 0.3, 1); }
+.worklog-card { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 48px); padding: 24px 26px 22px; overflow: auto; }
+.worklog-header { display: flex; align-items: flex-start; gap: 12px; }
+.worklog-heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.worklog-kicker { display: inline-flex; align-items: center; gap: 8px; color: #ffd166; font-size: 12px; font-weight: 650; letter-spacing: 0.08em; }
+.worklog-kicker::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: #ffd166; }
+.worklog-day { margin: 0; font-size: 22px; line-height: 1.35; font-weight: 650; color: rgba(255, 255, 255, 0.96); }
+.worklog-close {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  font-family: "Segoe MDL2 Assets";
+  font-size: 12px;
+  cursor: pointer;
+}
+.worklog-close:hover { background: rgba(255, 255, 255, 0.09); color: white; }
+.worklog-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.worklog-label { color: rgba(255, 255, 255, 0.58); font-size: 12px; font-weight: 600; }
+.worklog-title, .worklog-body {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.94);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 10px 14px;
+  outline: none;
+  transition: border-color 140ms ease, background 140ms ease;
+  -webkit-app-region: no-drag;
+}
+.worklog-title { height: 40px; }
+.worklog-body { min-height: 240px; max-height: 46vh; resize: vertical; white-space: pre-wrap; }
+.worklog-title:focus, .worklog-body:focus { border-color: rgba(255, 255, 255, 0.5); background: rgba(255, 255, 255, 0.09); }
+.worklog-title:disabled, .worklog-body:disabled { opacity: 0.6; }
+.worklog-title::placeholder, .worklog-body::placeholder { color: rgba(255, 255, 255, 0.36); }
+.worklog-status { min-height: 18px; margin: 0; color: rgba(255, 255, 255, 0.66); font-size: 12px; line-height: 1.5; }
+.worklog-status.is-error { color: #ffb4aa; }
+.worklog-actions { display: flex; justify-content: flex-end; gap: 12px; }
+.worklog-button {
+  min-width: 96px;
+  min-height: 40px;
+  padding: 9px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.86);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 140ms ease, transform 140ms ease, opacity 140ms ease;
+}
+.worklog-button:hover { background: rgba(255, 255, 255, 0.12); }
+.worklog-button:active:not(:disabled) { transform: scale(0.98); }
+.worklog-button--primary { border-color: rgba(255, 209, 102, 0.72); background: #ffd166; color: #1a2233; }
+.worklog-button--primary:hover { background: #ffdc85; }
+.worklog-button:disabled { opacity: 0.5; cursor: default; }
+.worklog-button:focus-visible, .worklog-close:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.8); outline-offset: 3px; }

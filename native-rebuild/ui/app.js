@@ -67,6 +67,7 @@ import { createWallpaperScrollMemory } from "./wallpaper-navigation.js";
 import { mountApplicationSettings } from "./application-settings.js";
 import { createNoticeController } from "./notice.js";
 import { createLumeModalController } from "./lume-modal.js";
+import { createWorkLogEditor } from "./worklog.js";
 import { createDailyUpdateReminder } from "./daily-update-reminder.js";
 import { setLanguage, t } from "./localization.js";
 import { DIAGNOSTICS_ENABLED, createDiagnosticsRecorder, buildDiagnosticReport, diagnosticReportText } from "./diagnostics.js";
@@ -221,6 +222,8 @@ const modal = createLumeModalController(document, {
     return accepted;
   },
 });
+// Work log dialog opened by the desktop calendar's 工作记录 entry.
+const workLog = createWorkLogEditor({ document, bridge });
 const dailyUpdateReminder = createDailyUpdateReminder(update =>
   state.visible && modal.showPageUpdateReminder(update));
 const applicationSettings = mountApplicationSettings(content, {
@@ -866,6 +869,7 @@ content.addEventListener(
 document.addEventListener("visibilitychange", updateVisibility);
 window.addEventListener("focus", dailyUpdateReminder.tryShow);
 const unsubscribe = bridge.subscribe((message) => {
+  if (workLog.receive(message)) return;
   interactionMotion.capture();
   if(message.type==='island-tools-state') {
     state={...state,islandTools:message,islandToolsStatus:message.error?'error':'ready'};
@@ -999,6 +1003,7 @@ window.addEventListener("beforeunload", () => {
   unmountExpandedWidgets();
   todoBoards.dispose();
   notices.dispose();
+  workLog.dispose();
   modal.dispose();
   wallpaperPreviewIntent=null;
   unmountWallpaperImages();

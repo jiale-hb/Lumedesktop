@@ -47,6 +47,9 @@ class NotesSession final {
     std::vector<std::string> DatedDays() const;
     // Opens the newest note of that day, creating an empty dated note when the day has none.
     bool OpenNoteForDay(const std::string &day);
+    // In-page work log: returns the newest note id of that day, creating an empty
+    // dated note when the day has none. Does not open the notes window.
+    std::string PrepareDayNote(const std::string &day);
     HWND Handle() const;
     const notes::NotesState &Snapshot() const;
     void Shutdown();
