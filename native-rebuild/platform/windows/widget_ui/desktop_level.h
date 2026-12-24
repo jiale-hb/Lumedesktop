@@ -541,7 +541,23 @@ private:
     static constexpr UINT_PTR SweepTimer = 1, SettleTimer = 2, DesktopTimer = 3, PolicyTimer = 4;
     static constexpr UINT PolicyMessage = WM_APP + 0x7d1;
     static void CALLBACK Location(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG, DWORD, DWORD) {
-        if (current_ && !current_->policyPending_ && object == OBJID_WINDOW && window == GetForegroundWindow())
+        if (!current_ || current_->policyPending_ || object != OBJID_WINDOW || window != GetForegroundWindow()) return;
+        // Fullscreen protection only changes when the foreground window covers a
+        // display. An ordinary window being dragged does not, so skip the policy
+        // refresh on every move. Once protected, keep checking until it clears.
+        bool relevant = window_layer::context.exclusive || !window_layer::context.fullscreen.empty() ||
+            window_layer::context.allDisplays || IsZoomed(window);
+        if (!relevant) {
+            RECT bounds{};
+            MONITORINFO info{sizeof(info)};
+            const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+            if (GetWindowRect(window, &bounds) && monitor && GetMonitorInfoW(monitor, &info)) {
+                const RECT& screen = info.rcMonitor;
+                relevant = bounds.left <= screen.left + 8 && bounds.top <= screen.top + 8 &&
+                    bounds.right >= screen.right - 8 && bounds.bottom >= screen.bottom - 8;
+            }
+        }
+        if (relevant)
             current_->policyPending_=PostMessageW(current_->window_, PolicyMessage, 0, 0)!=FALSE;
     }
     // While the desktop is in front, Explorer raises it again without a new

@@ -64,6 +64,9 @@ class WindowEvents {
     return false;
   }
   std::shared_ptr<WakeSignal> signal_;
+  // Screen area of the owning window; events from windows far outside it cannot
+  // change any pixel this glass samples. 0 skips the filter.
+  HWND owner_ = nullptr;
   static void CALLBACK OnEvent(HWINEVENTHOOK, DWORD event, HWND window, LONG object,
       LONG child, DWORD, DWORD) {
     if (!current_) return;
@@ -74,10 +77,23 @@ class WindowEvents {
     const bool desktopIconEvent = object == OBJID_CLIENT && IsDesktopIconWindow(window);
     if (!wholeWindowEvent && !desktopIconEvent) return;
     if (window && GetPropW(window, lume::window_ids::GlassSurfaceOwnerProp)) return;
+    // Unrelated windows moving elsewhere on the desktop (tooltips, background
+    // apps, a window dragged away from this lens) need no repaint here.
+    if (current_->owner_ && window && window != current_->owner_) {
+      const HWND root = GetAncestor(window, GA_ROOT);
+      RECT ownerBounds{}, eventBounds{};
+      if (GetWindowRect(current_->owner_, &ownerBounds) &&
+          ((root && GetWindowRect(root, &eventBounds)) || GetWindowRect(window, &eventBounds))) {
+        InflateRect(&ownerBounds, 96, 96);
+        RECT overlap{};
+        if (!IntersectRect(&overlap, &ownerBounds, &eventBounds)) return;
+      }
+    }
     current_->signal_->Notify();
   }
 public:
-  explicit WindowEvents(std::shared_ptr<WakeSignal> signal) : signal_(std::move(signal)) {
+  explicit WindowEvents(std::shared_ptr<WakeSignal> signal, HWND owner = nullptr)
+      : signal_(std::move(signal)), owner_(owner) {
     current_ = this;
     hook_ = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE, nullptr,
         OnEvent, 0, 0, WINEVENT_OUTOFCONTEXT);

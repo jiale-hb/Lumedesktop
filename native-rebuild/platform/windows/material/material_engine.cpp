@@ -255,13 +255,26 @@ LRESULT CALLBACK SurfaceWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
     auto* glass=reinterpret_cast<GlassInstance*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(glass){++glass->displayGeneration;++glass->revision;glass->wake->Notify();}
   }
+  static const UINT contentVisibility = RegisterWindowMessageW(L"Lume.ContentVisibility.v1");
+  if (message == contentVisibility) {
+    auto* glass = reinterpret_cast<GlassInstance*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (glass) {
+      // The window layer reports that applications fully cover the owner:
+      // take the glass surface out of DWM composition and wake the worker to
+      // decide. Its pixels stay cached, so uncovering resumes without a flash.
+      if (glass->owner && GetPropW(glass->owner, lume::window_ids::ContentOccludedProp)) ShowWindow(hwnd, SW_HIDE);
+      if (glass->wake) glass->wake->Notify();
+    }
+    return 0;
+  }
   if (message == lume::window_ids::GlassRestackMessage) {
     RemovePropW(hwnd, lume::window_ids::GlassRestackPendingProp);
     auto* glass = reinterpret_cast<GlassInstance*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     // A request can still reach the canvas that was just replaced; it is meant for the glass.
     if (glass && glass->surface != hwnd) hwnd = glass->surface;
     if (glass && !glass->stop && glass->frameReady && IsWindowVisible(glass->owner) && !IsIconic(glass->owner) &&
-        !GetPropW(glass->owner,lume::window_ids::LayerSuppressedProp)) {
+        !GetPropW(glass->owner,lume::window_ids::LayerSuppressedProp) &&
+        !GetPropW(glass->owner,lume::window_ids::ContentOccludedProp)) {
       lume::platform::windows::desktop_peek::SyncFromOwner(hwnd, glass->owner);
       SetWindowPos(hwnd, SurfaceInsertAfter(glass->owner, hwnd), 0, 0, 0, 0,
                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
@@ -785,7 +798,7 @@ bool InitializeAndRun(GlassInstance* glass) {
   const RECT initialDockStage = DockFrostedStage(glass);
   const bool initialDockFixed = !IsRectEmpty(&initialDockStage);
   RECT surfaceCanvas = SurfaceCanvasBounds(glass, desktopBounds, initialDockStage);
-  lume_glass::WindowEvents windowEvents(glass->wake);
+  lume_glass::WindowEvents windowEvents(glass->wake, glass->owner);
   // Capture lower widget surfaces in Z-order, never the current lens itself.
   ComPtr<IDXGIFactory1> factory;
   ComPtr<IDXGIAdapter> adapter;
@@ -917,6 +930,8 @@ bool InitializeAndRun(GlassInstance* glass) {
   float presentedOpacity = -1;
   unsigned presentedFrames = 0;
   unsigned renderedRevision = 0;
+  // Set while the owner is covered; forces one fresh frame after uncovering.
+  bool resumeAfterOcclusion = false;
   bool wasVisible = false;
   const ULONGLONG hiddenWarmupUntil = GetTickCount64() + 2000;
   ULONGLONG motionUntil = 0;
@@ -964,6 +979,10 @@ bool InitializeAndRun(GlassInstance* glass) {
     // Ignore capture-frame wakes while covered: no scene/dequeue/Present work
     // is useful until the foreground observer uncovers this desktop pane.
     if(GetPropW(glass->owner,lume::window_ids::ContentOccludedProp)) {
+      // Remove the surface from composition while covered: DWM no longer
+      // blends a large hidden glass pane on every other window's frame.
+      if (glass->surface && IsWindowVisible(glass->surface)) ShowWindow(glass->surface, SW_HIDE);
+      resumeAfterOcclusion = true;
       MsgWaitForMultipleObjectsEx(0,nullptr,kHiddenResumeWaitMs,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
       interactionTime=std::chrono::steady_clock::now();syncPending=false;continue;
     }
@@ -1332,7 +1351,7 @@ bool InitializeAndRun(GlassInstance* glass) {
     }
     if (!replacingCanvas && GetTickCount64() >= motionUntil) standbyCanvas.reset();
     const unsigned revision = glass->revision.load();
-    if (presentedFrames >= 2 && GetTickCount64() >= motionUntil && !sceneChanged && !interactionDirty && revision == renderedRevision) {
+    if (!resumeAfterOcclusion && presentedFrames >= 2 && GetTickCount64() >= motionUntil && !sceneChanged && !interactionDirty && revision == renderedRevision) {
       // Capture frames and window events wake each consumer independently.
       // Keep a bounded fallback for missed shell events and capture retries.
       // Do not consume the swap-chain semaphore until a frame is needed.
@@ -1532,6 +1551,7 @@ bool InitializeAndRun(GlassInstance* glass) {
     ++presentedFrames;
     frameCanvas->fixedOrigin = keepCanvasOrigin;
     interactionDirty = false;
+    resumeAfterOcclusion = false;
     renderedRevision = revision;
     glass->frameReady = scene.Presentable();
     context->ClearState();
@@ -1543,7 +1563,8 @@ bool InitializeAndRun(GlassInstance* glass) {
       const HRESULT ready = compositionDevice->WaitForCommitCompletion();
       if (FAILED(ready)) { glass->lastError = ready; break; }
       if (glass->stop || !IsWindowVisible(glass->owner) || IsIconic(glass->owner) ||
-          GetPropW(glass->owner, lume::window_ids::LayerSuppressedProp)) break;
+          GetPropW(glass->owner, lume::window_ids::LayerSuppressedProp) ||
+          GetPropW(glass->owner, lume::window_ids::ContentOccludedProp)) break;
       const HWND anchor = SurfaceInsertAfter(glass->owner, activeCanvas->window);
       lume::platform::windows::desktop_peek::SyncFromOwner(frameCanvas->window, glass->owner);
       constexpr UINT flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER;
@@ -1593,7 +1614,8 @@ bool InitializeAndRun(GlassInstance* glass) {
       LogNative(line);
     }
     if (!glass->stop && glass->frameReady && IsWindowVisible(glass->owner) && !IsIconic(glass->owner) &&
-        !GetPropW(glass->owner,lume::window_ids::LayerSuppressedProp)) {
+        !GetPropW(glass->owner,lume::window_ids::LayerSuppressedProp) &&
+        !GetPropW(glass->owner,lume::window_ids::ContentOccludedProp)) {
       lume::platform::windows::desktop_peek::SyncFromOwner(glass->surface, glass->owner);
       const HWND anchor = SurfaceInsertAfter(glass->owner, glass->surface);
       if (!IsWindowVisible(glass->surface) || GetWindow(anchor, GW_HWNDNEXT) != glass->surface)

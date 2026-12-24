@@ -23,6 +23,9 @@ struct Context {
     // Cached with the foreground policy, independently of fullscreen hiding.
     // Used only to suspend invisible desktop content, never to hide overlays.
     RECT foregroundBounds{};
+    // Screen rects of visible foreign application windows that can hide desktop
+    // content. A desktop surface is suspended only when their union covers it.
+    std::vector<RECT> occluders;
 };
 inline bool Covers(const RECT& window, const RECT& monitor) {
     return window.left <= monitor.left && window.top <= monitor.top &&
@@ -110,6 +113,25 @@ inline Context Capture() {
     if (!shellForeground && (!result.fullscreen.empty() || ExclusiveNotificationState(state)))
         shellForeground = ShellSurface(foreground);
     ApplyForegroundProtection(result, shellForeground, state);
+    if (result.foreignForeground) {
+        // Everything above the desktop layer hides desktop content. Collect the
+        // opaque (non-layered) foreign ones so a widget covered by several
+        // windows together (not only by the foreground one) can suspend too.
+        EnumWindows([](HWND window, LPARAM data) -> BOOL {
+            auto& rects = *reinterpret_cast<std::vector<RECT>*>(data);
+            if (!IsWindowVisible(window) || IsIconic(window)) return TRUE;
+            DWORD pid = 0; GetWindowThreadProcessId(window, &pid);
+            if (!pid || pid == GetCurrentProcessId() || ShellDesktop(window)) return TRUE;
+            const auto exStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE));
+            if (!ForegroundCanOccludeContent(exStyle)) return TRUE;
+            DWORD cloaked = 0;
+            if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return TRUE;
+            RECT bounds{};
+            if (!GetWindowRect(window, &bounds) || IsRectEmpty(&bounds)) return TRUE;
+            rects.push_back(bounds);
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&result.occluders));
+    }
     return result;
 }
 // Global budget for desktop surfaces, set on the watcher's UI thread.
@@ -212,8 +234,33 @@ inline void HideCompanions(HWND owner) {
 inline UINT RestackMessage() { static const UINT value = RegisterWindowMessageW(L"Lume.DesktopLevel.v1"); return value; }
 inline UINT PolicyMessage() { static const UINT value = RegisterWindowMessageW(L"Lume.DisplayPolicy.v1"); return value; }
 inline UINT ContentVisibilityMessage() { static const UINT value = RegisterWindowMessageW(L"Lume.ContentVisibility.v1"); return value; }
+// Sample the surface rect against the covering windows (at most 32x32 points):
+// true only when every sampled point is hidden. A partially visible panel keeps
+// rendering its uncovered part.
+inline bool CoveredByOccluders(const std::vector<RECT>& occluders, const RECT& bounds) {
+    RECT overlap{};
+    bool any = false;
+    for (const auto& rect : occluders)
+        if (IntersectRect(&overlap, &rect, &bounds)) { any = true; break; }
+    if (!any) return false;
+    const LONG width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+    if (width <= 0 || height <= 0) return false;
+    const int nx = std::max(1, std::min(32, static_cast<int>(width / 8) + 1));
+    const int ny = std::max(1, std::min(32, static_cast<int>(height / 8) + 1));
+    for (int y = 0; y < ny; ++y) {
+        const LONG py = bounds.top + (height * (2 * y + 1)) / (2 * ny);
+        for (int x = 0; x < nx; ++x) {
+            const LONG px = bounds.left + (width * (2 * x + 1)) / (2 * nx);
+            bool covered = false;
+            for (const auto& rect : occluders)
+                if (px >= rect.left && px < rect.right && py >= rect.top && py < rect.bottom) { covered = true; break; }
+            if (!covered) return false;
+        }
+    }
+    return true;
+}
 inline bool ContentOccluded(HWND window) {
-    if (!enabled || !context.foreignForeground || IsRectEmpty(&context.foregroundBounds)) return false;
+    if (!enabled || !context.foreignForeground) return false;
     const auto found = windows.find(window);
     if (found == windows.end()) return false;
     const Entry* entry=&found->second;
@@ -222,7 +269,9 @@ inline bool ContentOccluded(HWND window) {
     }
     if(!ResidentDesktop(*entry)||entry->fullscreenBypass)return false;
     RECT bounds{};
-    return GetWindowRect(window, &bounds) && !IsRectEmpty(&bounds) && Covers(context.foregroundBounds, bounds);
+    if (!GetWindowRect(window, &bounds) || IsRectEmpty(&bounds)) return false;
+    if (!IsRectEmpty(&context.foregroundBounds) && Covers(context.foregroundBounds, bounds)) return true;
+    return !context.occluders.empty() && CoveredByOccluders(context.occluders, bounds);
 }
 inline bool ContentVisible(HWND window) {
     return window && IsWindowVisible(window) && !IsIconic(window) && !Suppressed(window) && !ContentOccluded(window);
