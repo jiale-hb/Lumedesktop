@@ -102,19 +102,21 @@ CalendarLayout BoardLayout(float width,float height,float titleWidth,calendar::B
         }
         const float card=compact?64.0f:76.0f;
         l.boardNext={x,top,lw,card};
-        // The work-progress block sits between the schedule and the upcoming
-        // list; when the board is too short for it, the schedule alone keeps
-        // the space (the progress block then takes a 0 height).
+        // The day schedule (heading, work-log entry and its preview, to-do rows)
+        // keeps a guaranteed minimum; the progress block takes what remains above
+        // the upcoming list and only appears when that leaves it a usable height.
+        const float dayY=l.boardNext.Bottom()+14;
+        const float dayMin=96.0f;
         float dayBottom=upper;
-        if(height>=480.0f){
-            // Fixed share of the remaining height so a one-line schedule hint
-            // above still has room; the block scrolls its own rows.
-            const float block=std::clamp((upper-l.boardNext.Bottom()-28)*0.46f,86.0f,150.0f);
+        const float remaining=upper-dayY-dayMin-8.0f;
+        // The 620+ px boards (default 820x500) get the block; tiny boards keep
+        // the schedule only rather than squeezing both.
+        if(remaining>=72.0f&&height>=480.0f){
+            const float block=std::clamp(remaining*0.62f,72.0f,150.0f);
             l.progressBox={x,upper-block,lw,block};
-            // Leaves room for the schedule's empty hint plus the divider.
-            dayBottom=l.progressBox.y-30;
+            dayBottom=l.progressBox.y-14;
         }
-        l.boardDay={x,l.boardNext.Bottom()+14,lw,std::max(0.0f,dayBottom-l.boardNext.Bottom()-14)};
+        l.boardDay={x,dayY,lw,std::max(0.0f,dayBottom-dayY)};
     }else{
         l.boardBody={x,top,w,std::max(0.0f,l.content.Bottom()-top)};
         if(view==calendar::BoardView::Month){
