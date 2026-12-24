@@ -128,6 +128,11 @@ bool NativeCalendarWindow::AgendaClick(float x,float y){
     // their own clicks and dragging; the agenda pane takes every click inside it.
     const bool board=preferences_.theme==calendar::Theme::Todo;
     if(!(view_.agendaOpen||board)||!agenda_.area.Contains(x,y))return false;
+    if(agenda_.noteRow.width>0&&agenda_.noteRow.Contains(x,y)){
+        SetFocus(window_);view_.keyboardFocus=false;view_.agendaFocus=-1;
+        OpenNoteAt(model_.Selected());
+        return true;
+    }
     if(!agenda_.list.Contains(x,y))return !board;
     for(std::size_t i=0;i<agenda_.rows.size();++i){const auto& r=agenda_.rows[i];
         int action=r.check.Contains(x,y)?0:r.edit.Contains(x,y)?1:r.remove.Contains(x,y)?2:-1;

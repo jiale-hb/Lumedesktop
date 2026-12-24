@@ -564,8 +564,23 @@ void DrawBoard(Canvas& c,const CalendarLayout& l,const calendar::CalendarModel& 
             if(p.completed!=q.completed)return p.completed<q.completed;
             return (p.schedule?p.schedule->startAt:INT64_MAX)<(q.schedule?q.schedule->startAt:INT64_MAX);});
         c.Text(list.empty()?std::wstring(L"日程"):L"日程  "+std::to_wstring(list.size()),{day.x,day.y,day.width-36,18},12,dim,DWRITE_FONT_WEIGHT_SEMI_BOLD,false);
-        if(list.empty())c.Text(usable?L"这一天没有安排。":L"日程暂不可用",{day.x,day.y+26,day.width,20},13,dim,DWRITE_FONT_WEIGHT_NORMAL,false);
-        const float rowH=30;const CalendarRect area{day.x,day.y+24,day.width,std::max(0.0f,day.height-24)};
+        // Work-log entry: opens (or creates) the dated note of the selected day.
+        const bool showNote=day.height>=70;
+        float listTop=day.y+24;
+        if(showNote){
+            const float noteH=28;
+            const CalendarRect noteArea{day.x,listTop,day.width,noteH};
+            a.noteRow=noteArea;
+            const bool notedDay=noted(selected);
+            c.Rounded(noteArea,8,D2D1::ColorF(0xffd166u,notedDay?.22f:.09f));
+            c.Rounded({noteArea.x+12,noteArea.y+(noteH-8)/2,8,8},2,D2D1::ColorF(0xffd166u,notedDay?1.f:.72f));
+            Title(c,notedDay?L"工作记录 · 已记录，点击打开":L"工作记录 · 点击新建当天记录",
+                {noteArea.x+28,noteArea.y,std::max(0.0f,noteArea.width-38),noteH},12,
+                Color(prefs.TextColor(),notedDay?.95f:.72f),DWRITE_FONT_WEIGHT_SEMI_BOLD,false);
+            listTop=noteArea.Bottom()+6;
+        }
+        if(list.empty())c.Text(usable?L"这一天没有安排。":L"日程暂不可用",{day.x,listTop+4,day.width,20},13,dim,DWRITE_FONT_WEIGHT_NORMAL,false);
+        const float rowH=30;const CalendarRect area{day.x,listTop,day.width,std::max(0.0f,day.Bottom()-listTop)};
         a.dayMaxScroll=std::max(0.0f,list.size()*(rowH+4)-4-area.height);
         const float scroll=std::clamp(view.boardDayScroll,0.0f,a.dayMaxScroll);
         c.Clip(area);

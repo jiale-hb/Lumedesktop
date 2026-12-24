@@ -47,6 +47,8 @@ struct CalendarAgendaRow {
 };
 struct CalendarAgendaLayout {
     CalendarRect area,heading,list,status;
+    // 全 view: the selected day's work-log entry (opens or creates its dated note).
+    CalendarRect noteRow;
     std::vector<CalendarAgendaRow> rows;
     float totalHeight=0,maxScroll=0;
     float scroll=0;  // The scroll actually drawn (day/week views resolve an automatic start).
