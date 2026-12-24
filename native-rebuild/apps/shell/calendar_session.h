@@ -25,6 +25,8 @@ public:
     void HandleNative(calendar::Action action);
     std::wstring State(ui::CalendarPageResult result=ui::CalendarPageResult::Snapshot) const;
     void RefreshTodos(){if(runtime_.IsRunning())runtime_.RefreshTodos();}
+    void BindNotes(platform::windows::CalendarNotesPort port){runtime_.BindNotes(std::move(port));if(runtime_.IsRunning())runtime_.RefreshNotes();}
+    void RefreshNotes(){if(runtime_.IsRunning())runtime_.RefreshNotes();}
     void SetWeather(platform::windows::CalendarWeather weather){runtime_.SetWeather(std::move(weather));}
     void SetWeatherConsumer(std::function<void(bool)>);
     // Whether this calendar shows the weather right now (样式四 while running).

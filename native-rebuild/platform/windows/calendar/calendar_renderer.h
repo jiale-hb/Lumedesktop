@@ -33,6 +33,8 @@ struct CalendarRenderState {
     int agendaFocus=-1;
     const CalendarTodoView* todos=nullptr;
     const todo::ILocalTimePort* time=nullptr;
+    // Dated notes ("work log" days); a cell on one of these days shows an amber marker.
+    const std::vector<calendar::Date>* noteDays=nullptr;
     todo::Millis now=0;
     std::wstring todoStatus;
 };

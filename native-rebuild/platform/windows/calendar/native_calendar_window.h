@@ -10,6 +10,12 @@
 #include <functional>
 #include <memory>
 namespace lume::platform::windows {
+// Dated notes ("work log" entries) for the calendar: days that own a note, and opening
+// (or creating) the note of a day, both keyed by "YYYY-MM-DD".
+struct CalendarNotesPort {
+    std::function<std::vector<std::string>()> days;
+    std::function<void(const std::string&)> open;
+};
 class NativeCalendarWindow final {
 public:
     NativeCalendarWindow(HINSTANCE,std::function<void(calendar::Action)>,std::function<void()> onOpenSettings,std::function<calendar::Date()> todayProvider={});
@@ -34,6 +40,8 @@ public:
     void BindTodos(CalendarTodoPort);
     void CancelTodoEditor();
     void RefreshTodos();
+    void BindNotes(CalendarNotesPort);
+    void RefreshNotes();
     void SetWeather(CalendarWeather);
     bool OpenTodoById(const std::string& id);
     bool AgendaOpen() const {return view_.agendaOpen;}
@@ -63,6 +71,8 @@ private:
     bool RefreshTodoClock();
     void ReadTodos();
     HINSTANCE instance_; HWND window_=nullptr;
+    void OpenNoteAt(calendar::Date day);
+    CalendarNotesPort notesPort_; std::vector<calendar::Date> noteDays_;
     std::function<void(calendar::Action)> handler_;std::function<void()> onOpenSettings_;
     std::function<calendar::Date()> todayProvider_;
     calendar::Preferences preferences_;calendar::CalendarModel model_;

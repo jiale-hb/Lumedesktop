@@ -52,6 +52,7 @@ void NativeCalendarWindow::ReadTodos(){
     if(previous.accountKey!=current.accountKey||previous.generation!=current.generation)CancelTodoEditor();
     view_.todoAvailable=todoPort_.time&&todoPort_.dispatch&&todoPort_.read&&todoPort_.now;
     view_.todoStatus=!todos_.Snapshot().writable&&view_.todoAvailable?L"日程读取失败，数据暂不可写":TodoResultText(todo::Error::None,todos_.Snapshot().warning);
+    view_.noteDays=&noteDays_;
     if(window_)Paint();
 }
 void NativeCalendarWindow::ArmAgendaTimer(){

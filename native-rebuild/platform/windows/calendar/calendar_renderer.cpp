@@ -260,7 +260,12 @@ void DrawAgenda(Canvas& c,const CalendarLayout& layout,const calendar::CalendarM
     for(const auto index:daily){
         const auto& task=view.todos->Snapshot().tasks[index];CalendarAgendaRow row;row.task=index;
         const float contentX=a.list.x+(compact?23.0f:25.0f),contentWidth=std::max(1.0f,a.list.width-(compact?29.0f:90.0f));
-        const auto title=TodoWide(task.title),time=view.time?TodoScheduleText(task,*view.time,view.now):L"";
+        const auto title=TodoWide(task.title);std::wstring time=view.time?TodoScheduleText(task,*view.time,view.now):L"";
+        if(!task.subtasks.empty()){
+            const auto done=std::count_if(task.subtasks.begin(),task.subtasks.end(),[](const todo::Subtask& s){return s.completed;});
+            const auto progress=L"子任务 "+std::to_wstring(done)+L"/"+std::to_wstring(task.subtasks.size());
+            time=time.empty()?progress:time+L" · "+progress;
+        }
         const float titleH=std::max(17.0f,c.Paragraph(title,{0,0,contentWidth-6,0},13,text,false));
         const float timeH=time.empty()?0:5+c.Paragraph(time,{0,0,contentWidth-6,0},11,text,false);
         std::wstring notes=TodoWide(task.notes);
@@ -482,8 +487,14 @@ void DrawBoard(Canvas& c,const CalendarLayout& l,const calendar::CalendarModel& 
     const auto selected=model.Selected(),today=model.Today();
     const bool usable=view.todos&&view.todoAvailable;
     auto tasksOn=[&](calendar::Date d){return view.todos?view.todos->ForDay(d):std::vector<std::size_t>{};};
+    auto noted=[&](calendar::Date d){return view.noteDays&&std::find(view.noteDays->begin(),view.noteDays->end(),d)!=view.noteDays->end();};
     auto task=[&](std::size_t i)->const todo::TaskView&{return view.todos->Snapshot().tasks[i];};
     auto local=[&](todo::Millis at){return view.time?view.time->ToLocal(at):std::optional<todo::LocalDateTime>{};};
+    auto progressText=[](const todo::TaskView& t)->std::wstring{
+        if(t.subtasks.empty())return {};
+        const auto done=std::count_if(t.subtasks.begin(),t.subtasks.end(),[](const todo::Subtask& s){return s.completed;});
+        return std::to_wstring(done)+L"/"+std::to_wstring(t.subtasks.size());
+    };
     auto clock=[](const todo::LocalDateTime& s){wchar_t b[8]{};swprintf(b,8,L"%02d:%02d",s.hour,s.minute);return std::wstring(b);};
     auto dayName=[&](calendar::Date d){
         if(d==today)return std::wstring(L"今天");
@@ -574,8 +585,12 @@ void DrawBoard(Canvas& c,const CalendarLayout& l,const calendar::CalendarModel& 
             const auto start=t.schedule?local(t.schedule->startAt):std::nullopt;
             const auto time=start?clock(*start):std::wstring{};
             const float tw=time.empty()?0:c.Measure(time,12,DWRITE_FONT_WEIGHT_NORMAL)+2;
-            Title(c,TodoWide(t.title),{check.Right()+10,r.y,std::max(0.0f,r.Right()-check.Right()-20-tw),rowH},13,
+            // Sub-task progress ("2/5") sits between the title and the start time.
+            const auto progress=progressText(t);
+            const float pw=progress.empty()?0:c.Measure(progress,11,DWRITE_FONT_WEIGHT_SEMI_BOLD)+8;
+            Title(c,TodoWide(t.title),{check.Right()+10,r.y,std::max(0.0f,r.Right()-check.Right()-20-tw-pw),rowH},13,
                 Color(prefs.TextColor(),t.completed?.55f:1),DWRITE_FONT_WEIGHT_MEDIUM,t.completed);
+            if(pw>0)c.Text(progress,{r.Right()-8-tw-pw+2,r.y,pw-4,rowH},11,Color(prefs.TextColor(),t.completed?.55f:.72f),DWRITE_FONT_WEIGHT_SEMI_BOLD,false);
             if(tw>0)c.Text(time,{r.Right()-8-tw,r.y,tw,rowH},12,dim,DWRITE_FONT_WEIGHT_NORMAL,false);
             CalendarAgendaRow row;row.task=i;row.row=Clipped(r,area);row.edit=row.row;
             // A later occurrence is completed through its series, not ahead of time.
@@ -596,7 +611,12 @@ void DrawBoard(Canvas& c,const CalendarLayout& l,const calendar::CalendarModel& 
         else if(cell.date==selected)c.Rounded(circle,d/2,accent,1.6f);
         const int weekday=calendar::Weekday(cell.date);
         c.Text(std::to_wstring(cell.date.day),circle,l.dayFont,cell.today?D2D1::ColorF(1,1,1,1):Color(prefs.TextColor(),weekday==0||weekday==6?.72f:1),DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        if(!tasksOn(cell.date).empty())c.Rounded({r.x+r.width/2-2,std::min(circle.Bottom()+2,r.Bottom()-4),4,4},2,accent);
+        // Todo dots and work-log (dated note) markers; both can share a day.
+        const bool taskDot=!tasksOn(cell.date).empty(),noteDot=noted(cell.date);
+        const float dotY=std::min(circle.Bottom()+2,r.Bottom()-4);
+        if(taskDot&&noteDot){c.Rounded({r.x+r.width/2-6,dotY,4,4},2,accent);c.Rounded({r.x+r.width/2+2,dotY,4,4},2,D2D1::ColorF(0xffd166u));}
+        else if(taskDot)c.Rounded({r.x+r.width/2-2,dotY,4,4},2,accent);
+        else if(noteDot)c.Rounded({r.x+r.width/2-2,dotY,4,4},2,D2D1::ColorF(0xffd166u));
         if(view.keyboardFocus&&view.focus==i+3)c.Rounded(circle,d/2,text,1.5f);
     }
     // Upcoming: the next two weeks, two columns when there is room.
@@ -840,6 +860,7 @@ bool CalendarRenderer::Render(const calendar::Preferences& prefs,const calendar:
         const auto tasks=view.todos?view.todos->ForDay(day.date):std::vector<std::size_t>{};
         // A strip's row holds the number alone: a day with todos keeps a dot.
         const bool captioned=l.lunarHeight>=6,hasTodos=!tasks.empty()&&captioned;
+        const bool hasNote=captioned&&view.noteDays&&std::find(view.noteDays->begin(),view.noteDays->end(),day.date)!=view.noteDays->end();
         const int weekday=calendar::Weekday(day.date);const bool weekend=weekday==0||weekday==6;
         const float opacity=(day.currentMonth?1.0f:.38f)*(day.today?1.0f:weekend?.78f:1.0f);
         // The number with its caption, centred in the cell.
@@ -884,6 +905,11 @@ bool CalendarRenderer::Render(const calendar::Preferences& prefs,const calendar:
                 if(c.Measure(lunarText,l.lunarFont,DWRITE_FONT_WEIGHT_NORMAL)<=caption.width)c.Text(lunarText,caption,l.lunarFont,lunarColor,DWRITE_FONT_WEIGHT_NORMAL);
                 else{const float dot=std::clamp(l.lunarHeight*.36f,3.0f,5.0f);c.Ellipse({cx-dot/2,caption.y+(caption.height-dot)/2,dot,dot},lunarColor);}
             }
+        }
+        if(hasNote&&!hasTodos){
+            // A small amber square marks a day that owns a dated note (work log).
+            const float size=4.0f;
+            c.Rounded({r.x+4,r.y+4,size,size},1,D2D1::ColorF(0xffd166u,opacity));
         }
         if(lunar.holiday){
             // The 休/班 badge sits on the top right corner of the number, where

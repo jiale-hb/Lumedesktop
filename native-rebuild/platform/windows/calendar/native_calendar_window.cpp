@@ -1,4 +1,5 @@
 #include "platform/windows/calendar/native_calendar_window.h"
+#include "platform/windows/diagnostics/runtime_log.h"
 #include "platform/windows/material/acrylic_foreground.h"
 #include "platform/windows/widget_ui/widget_corner.h"
 #include "platform/windows/lume_window_ids.h"
@@ -11,6 +12,7 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 namespace lume::platform::windows {
@@ -71,12 +73,13 @@ bool NativeCalendarWindow::Start(bool preservePosition) {
     const auto alive=alive_;const auto refresh=todoPort_.refreshTime;
     if(refresh)refresh();
     if(!*alive)return false;
+    if(notesPort_.days)RefreshNotes();
     ReadTodos();
     if(!*alive)return false;
     if(window_)return true;
     model_.UpdateToday(todayProvider_());
     renderer_=std::make_unique<CalendarRenderer>();if(!renderer_->Initialize()){renderer_.reset();return false;}
-    WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.hInstance=instance_;wc.lpfnWndProc=WindowProc;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.lpszClassName=kClass;
+    WNDCLASSEXW wc{};wc.style=CS_DBLCLKS;wc.cbSize=sizeof(wc);wc.hInstance=instance_;wc.lpfnWndProc=WindowProc;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.lpszClassName=kClass;
     if(!RegisterClassExW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){renderer_.reset();return false;}
     const auto& profile=*preferences_.Active();
     window_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW,kClass,L"Lume Calendar",WS_POPUP,profile.x,profile.y,1,1,nullptr,nullptr,instance_,this);
@@ -89,6 +92,29 @@ bool NativeCalendarWindow::Start(bool preservePosition) {
     initialSubmitted_={};initialPending_=!profile.hasPosition;
     if(initialPending_)PostMessageW(window_,kInitialBounds,0,0);
     return true;
+}
+void NativeCalendarWindow::BindNotes(CalendarNotesPort port){
+    // Only stores the port: callers bind while the application is still constructing
+    // its later members. RefreshNotes() runs from Start()/Restore() once they exist.
+    notesPort_=std::move(port);
+}
+void NativeCalendarWindow::RefreshNotes(){
+    noteDays_.clear();
+    if(notesPort_.days)for(const auto& value:notesPort_.days()){
+        int year=0,month=0,day=0;
+        if(std::sscanf(value.c_str(),"%d-%d-%d",&year,&month,&day)!=3)continue;
+        const auto date=calendar::Date{year,month,day};
+        if(calendar::IsValidDate(date))noteDays_.push_back(date);
+    }
+    view_.noteDays=&noteDays_;
+    if(window_)Paint();
+    lume::platform::windows::diag::Log("calendar-notes", "days=" + std::to_string(noteDays_.size()));
+}
+void NativeCalendarWindow::OpenNoteAt(calendar::Date day){
+    if(!notesPort_.open||!calendar::IsValidDate(day))return;
+    char text[16]{};
+    std::snprintf(text,sizeof text,"%04d-%02d-%02d",day.year,day.month,day.day);
+    notesPort_.open(text);
 }
 void NativeCalendarWindow::Stop() {
     pendingTodoId_.clear();
@@ -489,6 +515,22 @@ LRESULT CALLBACK NativeCalendarWindow::WindowProc(HWND w,UINT message,WPARAM wp,
     }
     case WM_SIZE:if(self->sizing_&&!self->applying_)self->Paint();return 0;
     case WM_EXITSIZEMOVE:{self->sizing_=false;self->view_.alignedEdges=0;self->ClearSnap();self->Paint();const auto alive=self->alive_;self->CommitBounds();if(*alive)self->interactionBounds_.reset();return 0;}
+    case WM_LBUTTONDBLCLK: {
+        // Double-clicking a day opens (or creates) that day's work-log note.
+        self->dayTooltip_.Hide();
+        self->UpdateMaterial();
+        if(self->menuOpen_)return 0;
+        const float x=static_cast<float>(GET_X_LPARAM(lp))*96/self->dpi_,y=static_cast<float>(GET_Y_LPARAM(lp))*96/self->dpi_;
+        // A schedule row keeps its own single-click actions; never open a note through it.
+        for(const auto& row:self->agenda_.rows)if(row.row.Contains(x,y))return 0;
+        if(self->preferences_.theme!=calendar::Theme::Todo&&self->view_.agendaOpen&&self->agenda_.area.Contains(x,y))return 0;
+        const auto hit=self->HitTest(x,y);
+        if(hit.kind==CalendarHitKind::Day&&hit.day>=0){
+            const auto& cell=self->model_.Grid()[static_cast<std::size_t>(hit.day)];
+            if(cell.currentMonth&&cell.selectable)self->OpenNoteAt(cell.date);
+        }
+        return 0;
+    }
     case WM_LBUTTONDOWN: {
         self->dayTooltip_.Hide();
         self->UpdateMaterial();

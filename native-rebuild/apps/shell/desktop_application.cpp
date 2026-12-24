@@ -433,6 +433,12 @@ struct DesktopApplication::State {
                 auto session=std::make_unique<CalendarSession>(instance,std::move(path),std::move(notify),std::move(open),todos);
                 // Any calendar on 样式四 keeps the shared weather reading alive.
                 session->SetWeatherConsumer([this](bool){CalendarWeatherChanged();});
+                // Dated notes (work logs) from the Notes session; the notes object is
+                // constructed later in this initializer list, but sessions are created
+                // lazily from Restore(), after the constructor has completed.
+                session->BindNotes(platform::windows::CalendarNotesPort{
+                    [this]{return notes.DatedDays();},
+                    [this](const std::string& day){if(!exiting)notes.OpenNoteForDay(day);}});
                 return session;},
             [](const CalendarSession& session){return session.Snapshot().enabled;}),
         todayTodo(instance,this->options.todayTodoPreferencesPath,
@@ -547,7 +553,7 @@ struct DesktopApplication::State {
         musicDesktop(instance,DesktopMusicOptions(),
             [this](const ui::MusicPageCommand& command){MusicDesktopCommand(command);},[this]{Open(ManagerPage::MusicDesktop);}),
         notes(instance,NotesSessionOptions{this->options.notesPath,this->options.notesWidgetPath,this->options.verification,nullptr,
-            Poster()}),
+            [this](const std::wstring& message){Post(message);if(!exiting)calendar.ForEach([](CalendarSession& session){session.RefreshNotes();});Wake();}}),
         musicPreferences(BuiltInMusicEnabled()?std::filesystem::u8path(this->options.musicPreferencesPath):std::filesystem::path{},files),
         musicFonts(MusicFontOptions(this->options,[this]{return SelectedFontFamilies();})),
         updateNotifications(instance,UpdateOptions(this->options,[this](bool manual){return RequestUpdate(manual);},
@@ -980,7 +986,7 @@ struct DesktopApplication::State {
         },stop(dynamicIsland),[this]{return dynamicIsland.Running();}});
         lifecycle.Add({"music-desktop",70,[this]{if(!options.musicDesktop.path.empty()){musicDesktop.Restore();RestoreMusicDesktopExtras();}},
             [this]{for(auto& extra:musicDesktopExtras)if(extra)extra->Shutdown();musicDesktop.Shutdown();return true;},[this]{return musicDesktop.Running();}});
-        lifecycle.Add({"notes",60,[this]{if(options.notesVisible)notes.Restore();},stop(notes),[this]{return notes.Active();}});
+        lifecycle.Add({"notes",60,[this]{if(options.notesVisible){notes.Restore();calendar.ForEach([](CalendarSession& session){session.RefreshNotes();});}},stop(notes),[this]{return notes.Active();}});
         lifecycle.Add({"application-settings",142,start(applicationSettings),stop(applicationSettings),[this]{return applicationSettings.HasWork();}});
         lifecycle.Add({"account",143,start(account),stop(account),[this]{return account.HasWork();}});
         lifecycle.Add({"diagnostic-jobs",10,{},stop(diagnosticJobs),{}});
@@ -1618,10 +1624,11 @@ int RunDesktopApplication(HINSTANCE instance){
         } catch(...) {}
     }).detach();
     options.startHidden=launch.kind==lume::platform::windows::ShellLaunchKind::TrayOnly;
-    // Temporary product visibility only; saved radial and notes files remain
-    // untouched so both features can be restored for the next iteration.
+    // Temporary product visibility only; saved radial files remain untouched so
+    // the feature can be restored for the next iteration. Notes stay visible: the
+    // calendar links its dated notes as work logs.
     options.radialVisible=false;
-    options.notesVisible=false;
+    options.notesVisible=true;
     // The macOS minimize animation is likewise set aside for now: no entry, not
     // started, its preferences kept.
     options.minimizeVisible=false;

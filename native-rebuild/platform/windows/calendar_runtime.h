@@ -15,7 +15,9 @@ public:
     HWND Handle() const {return window_.Handle();}
     void SetGlassScope(uint32_t scope){window_.SetGlassScope(scope);}
     void BindTodos(CalendarTodoPort port){window_.BindTodos(std::move(port));}
+    void BindNotes(CalendarNotesPort port){window_.BindNotes(std::move(port));}
     void RefreshTodos(){window_.RefreshTodos();}
+    void RefreshNotes(){window_.RefreshNotes();}
     void SetWeather(CalendarWeather weather){window_.SetWeather(std::move(weather));}
     void CancelTodoEditor(){window_.CancelTodoEditor();}
     bool OpenTodo(const std::string& id){return window_.OpenTodoById(id);}

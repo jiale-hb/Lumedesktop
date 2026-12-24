@@ -33,7 +33,7 @@ CalendarSession::CalendarSession(HINSTANCE instance,std::string path,Notify noti
 CalendarSession::~CalendarSession() { Shutdown(); }
 bool CalendarSession::Restore() {
     if(stopped_)return false;
-    const bool ok=controller_.Restore();SyncWeatherConsumer();return ok;
+    const bool ok=controller_.Restore();SyncWeatherConsumer();if(ok)RefreshNotes();return ok;
 }
 void CalendarSession::SetWeatherConsumer(std::function<void(bool)> consumer) {
     weatherConsumer_=std::move(consumer);weatherRequested_=false;SyncWeatherConsumer();
