@@ -402,6 +402,7 @@ struct OrganizerIconExtractor::Impl {
         if(cancelled||(!LocalPath(path)&&!IsDockShellTarget(path))){if(cancelled)Stop();return {};}
         if(!pixelSize||pixelSize>organizer_icon_ipc::MaxSide)return {};
         if(!Start())return {};
+        timedOut=false;
         message->result=organizer_icon_ipc::Result::Pending;
         message->width=0;message->height=0;
         message->requestedSide=pixelSize;
@@ -411,7 +412,13 @@ struct OrganizerIconExtractor::Impl {
         const auto deadline=GetTickCount64()+timeoutMs;
         const HANDLE waitHandles[]{reply.value,process.value};
         for(;;) {
-            if(cancelled||GetTickCount64()>=deadline){Stop();return {};}
+            if(cancelled){Stop();return {};}
+            if(GetTickCount64()>=deadline){
+                // Timeout is a transient failure (a loaded machine can hold the
+                // Shell image lookup past the budget), unlike an ambiguous alias
+                // or a denied path that answers Missing immediately.
+                timedOut=true;Stop();return {};
+            }
             const auto status=WaitForMultipleObjects(2,waitHandles,FALSE,20);
             if(status==WAIT_TIMEOUT)continue;
             if(status!=WAIT_OBJECT_0){Stop();return {};}
@@ -451,6 +458,7 @@ struct OrganizerIconExtractor::Impl {
         mapping.Reset();request.Reset();reply.Reset();quit.Reset();
     }
     std::wstring executable;unsigned timeoutMs;
+    bool timedOut=false;
     Handle mapping,request,reply,quit,job,process;
     organizer_icon_ipc::Message* message=nullptr;
     unsigned pid=0;bool counted=false,stopping=false;
@@ -460,6 +468,7 @@ OrganizerIconExtractor::OrganizerIconExtractor(std::wstring executable,unsigned 
 OrganizerIconExtractor::~OrganizerIconExtractor()=default;
 std::shared_ptr<const WidgetBitmap> OrganizerIconExtractor::Read(
     const std::wstring& path,const std::atomic_bool& cancelled,unsigned pixelSize){return impl_->Read(path,cancelled,pixelSize);}
+bool OrganizerIconExtractor::Timeout()const{return impl_->timedOut;}
 bool OrganizerIconExtractor::Stop(){return impl_->Stop();}
 unsigned OrganizerIconExtractor::ProcessId()const{return impl_->pid;}
 unsigned OrganizerIconExtractor::ActiveHosts(){pending.Reap();return hosts.load();}

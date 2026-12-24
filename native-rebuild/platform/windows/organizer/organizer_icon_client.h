@@ -34,6 +34,9 @@ public:
     OrganizerIconExtractor(const OrganizerIconExtractor&)=delete;
     OrganizerIconExtractor& operator=(const OrganizerIconExtractor&)=delete;
     std::shared_ptr<const WidgetBitmap> Read(const std::wstring&,const std::atomic_bool&,unsigned pixelSize=64);
+    // True when the last Read() gave up on the time budget: a transient miss
+    // that deserves a retry, unlike a path resolved immediately as Missing.
+    bool Timeout()const;
     // False retains observable cleanup ownership; it never means "released".
     bool Stop();
     unsigned ProcessId()const;

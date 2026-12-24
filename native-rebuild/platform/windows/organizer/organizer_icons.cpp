@@ -1,4 +1,5 @@
 #include "platform/windows/organizer/organizer_icons.h"
+#include "platform/windows/diagnostics/runtime_log.h"
 #include "platform/windows/shell_location.h"
 #include "platform/windows/organizer/organizer_icon_client.h"
 #include <windows.h>
@@ -122,7 +123,11 @@ struct OrganizerIconCache::Impl {
                 ++attempts[path];
             }
             std::shared_ptr<const WidgetBitmap> pixels;
-            try{pixels=loader?loader(path,cancelled,pixelSize):extractor.Read(path,cancelled,pixelSize);}catch(...){}
+            bool timedOut=false;
+            try{
+                pixels=loader?loader(path,cancelled,pixelSize):extractor.Read(path,cancelled,pixelSize);
+                if(!loader&&extractor.Timeout())timedOut=true;
+            }catch(...){}
             // Keep the bound even for an injected or faulty decoder.
             if(pixels&&(!pixels->width||!pixels->height||pixels->width>256||pixels->height>256||
                 pixels->pixels.size()!=static_cast<std::size_t>(pixels->width)*pixels->height))pixels.reset();
@@ -132,11 +137,15 @@ struct OrganizerIconCache::Impl {
                 loading.clear();loadingSize=0;
                 if(cancelled){accepting=false;break;}
                 const bool active=wanted.count(path)!=0;
+                if(!pixels&&timedOut)diag::Log("organizer","icon host timeout "+std::to_string(pixelSize)+"px attempt "+std::to_string(attempts[path]));
                 if((active||keepRecent)&&pixelSize==requestedSize){
-                    // A cold Shell lookup may fail once. Retry only inside this
-                    // finite batch; a permanent miss must not retain a worker
-                    // or restart extraction on every repaint.
-                    if(!pixels&&active&&attempts[path]%2==1&&attempts[path]<6)queue.push_back(path);
+                    if(timedOut&&active&&attempts[path]<=2){
+                        // A contended machine (defender scan, installs, many
+                        // icons at once) can hold a Shell lookup past the time
+                        // budget. Those paths come back shortly; retry them once
+                        // or twice before treating them as a permanent miss.
+                        queue.push_back(path);
+                    } else if(!pixels&&active&&attempts[path]%2==1&&attempts[path]<6)queue.push_back(path);
                     else{
                         auto& entry=cache[path];
                         if(pixels)entry.pixels=std::move(pixels);

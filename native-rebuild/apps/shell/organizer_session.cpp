@@ -1220,8 +1220,11 @@ struct OrganizerSession::Impl {
             if(message==WM_TIMER&&w==IconRetryTimer){
                 if(!iconRetryArmed)return 0;
                 if(!missingIcons||!window.ContentVisible()){PlanIconRetry(false);return 0;}
-                // The cache owns the five- and thirty-second cooldowns and
-                // per-path attempt limit. Successful icons are never reloaded.
+                // A miss can come from a timeout instead of a missing resource.
+                // Re-request the whole visible set: paths that timed out earlier
+                // get a fresh attempt while the bounded per-path limit still
+                // stops a permanently broken item from loading forever.
+                RefreshIcons();
                 icons.RetryMissing();
                 if(++iconRetryChecks>=7)PlanIconRetry(false);
                 return 0;
