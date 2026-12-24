@@ -18,6 +18,8 @@ public:
     void BindNotes(CalendarNotesPort port){window_.BindNotes(std::move(port));}
     void RefreshTodos(){window_.RefreshTodos();}
     void RefreshNotes(){window_.RefreshNotes();}
+    void BindProgress(CalendarProgressPort port){window_.BindProgress(std::move(port));}
+    void RefreshProgress(){window_.RefreshProgress();}
     void SetWeather(CalendarWeather weather){window_.SetWeather(std::move(weather));}
     void CancelTodoEditor(){window_.CancelTodoEditor();}
     bool OpenTodo(const std::string& id){return window_.OpenTodoById(id);}

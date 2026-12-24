@@ -55,6 +55,23 @@ void NativeCalendarWindow::ReadTodos(){
     view_.noteDays=&noteDays_;view_.noteTexts=&noteTexts_;
     if(window_)Paint();
 }
+void NativeCalendarWindow::BindProgress(CalendarProgressPort port){
+    progressPort_=std::move(port);RefreshProgress();
+}
+void NativeCalendarWindow::RefreshProgress(){
+    if(!window_||stopping_||!progressPort_.rows)return;
+    progressRows_=progressPort_.rows();
+    progressTexts_.clear();
+    for(const auto& row:progressRows_){
+        const int length=MultiByteToWideChar(CP_UTF8,0,row.preview.data(),static_cast<int>(row.preview.size()),nullptr,0);
+        std::wstring wide;
+        if(length>0){wide.resize(static_cast<std::size_t>(length));
+            MultiByteToWideChar(CP_UTF8,0,row.preview.data(),static_cast<int>(row.preview.size()),wide.data(),length);}
+        progressTexts_.push_back(std::move(wide));
+    }
+    view_.progress=&progressRows_;view_.progressTexts=&progressTexts_;
+    if(window_)Paint();
+}
 void NativeCalendarWindow::ArmAgendaTimer(){
     if(!window_)return;
     KillTimer(window_,kAgendaTimer);
@@ -131,6 +148,18 @@ bool NativeCalendarWindow::AgendaClick(float x,float y){
     if(agenda_.noteRow.width>0&&agenda_.noteRow.Contains(x,y)){
         SetFocus(window_);view_.keyboardFocus=false;view_.agendaFocus=-1;
         OpenNoteAt(model_.Selected());
+        return true;
+    }
+    // Todo theme: the progress block sits below the schedule list and takes its own clicks.
+    if(board&&agenda_.progressBox.width>0&&agenda_.progressBox.Contains(x,y)){
+        if(agenda_.progressAdd.Contains(x,y)){if(progressPort_.create)progressPort_.create();return true;}
+        if(agenda_.progressArea.Contains(x,y)){
+            for(const auto& row:agenda_.progressRows){
+                if(row.check.width>0&&row.check.Contains(x,y)){if(progressPort_.toggle&&row.index<progressRows_.size())progressPort_.toggle(progressRows_[row.index].id);return true;}
+                if(row.edit.Contains(x,y)){if(progressPort_.edit&&row.index<progressRows_.size())progressPort_.edit(progressRows_[row.index].id);return true;}
+            }
+            return true;
+        }
         return true;
     }
     if(!agenda_.list.Contains(x,y))return !board;

@@ -20,6 +20,14 @@ struct CalendarNotesPort {
     std::function<void(const std::string&)> open;
     std::function<std::string(const std::string&)> preview;
 };
+// Work-progress list (进度表) shown in the todo theme's left panel: rows with a
+// latest-entry preview, a toggle to close/reopen an item, and opening the editor.
+struct CalendarProgressPort {
+    std::function<std::vector<core::progress::Row>()> rows;
+    std::function<void(const std::string&)> toggle;
+    std::function<void(const std::string&)> edit;
+    std::function<void()> create;
+};
 class NativeCalendarWindow final {
 public:
     NativeCalendarWindow(HINSTANCE,std::function<void(calendar::Action)>,std::function<void()> onOpenSettings,std::function<calendar::Date()> todayProvider={});
@@ -46,6 +54,8 @@ public:
     void RefreshTodos();
     void BindNotes(CalendarNotesPort);
     void RefreshNotes();
+    void BindProgress(CalendarProgressPort port);
+    void RefreshProgress();
     void SetWeather(CalendarWeather);
     bool OpenTodoById(const std::string& id);
     bool AgendaOpen() const {return view_.agendaOpen;}
@@ -77,6 +87,7 @@ private:
     HINSTANCE instance_; HWND window_=nullptr;
     void OpenNoteAt(calendar::Date day);
     CalendarNotesPort notesPort_; std::vector<calendar::Date> noteDays_; std::map<std::string,std::wstring> noteTexts_;
+    CalendarProgressPort progressPort_; std::vector<core::progress::Row> progressRows_; std::vector<std::wstring> progressTexts_;
     std::function<void(calendar::Action)> handler_;std::function<void()> onOpenSettings_;
     std::function<calendar::Date()> todayProvider_;
     calendar::Preferences preferences_;calendar::CalendarModel model_;

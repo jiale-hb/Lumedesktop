@@ -45,10 +45,20 @@ struct CalendarAgendaRow {
     std::size_t task=0;
     CalendarRect row,check,title,time,notes,edit,remove;
 };
+struct CalendarProgressLayoutRow {
+    std::size_t index=0;
+    CalendarRect row,check,edit,remove;
+    bool completed=false,hasPreview=false;
+};
 struct CalendarAgendaLayout {
     CalendarRect area,heading,list,status;
     // 全 view: the selected day's work-log entry (opens or creates its dated note).
     CalendarRect noteRow;
+    // Todo theme 全 view: the work-progress ("进度") block between the schedule list
+    // and the upcoming list. progressAdd is the + in its title row.
+    CalendarRect progressBox,progressTitle,progressAdd,progressArea;
+    std::vector<CalendarProgressLayoutRow> progressRows;
+    float progressTotal=0,progressMaxScroll=0;
     std::vector<CalendarAgendaRow> rows;
     float totalHeight=0,maxScroll=0;
     float scroll=0;  // The scroll actually drawn (day/week views resolve an automatic start).

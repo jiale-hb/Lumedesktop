@@ -630,6 +630,90 @@ void DrawBoard(Canvas& c,const CalendarLayout& l,const calendar::CalendarModel& 
         c.Unclip();
         if(a.dayMaxScroll>0)ScrollThumb(c,area,scroll,a.dayMaxScroll);
     }
+    // Work-progress list (进度表): unscheduled items tracked until closed, with
+    // the newest entry as a summary line. The circle closes/reopens the item.
+    if(const auto box=l.progressBox;box.width>0&&box.height>=70){
+        const float titleH=20;
+        // A hairline separates the progress block from the day schedule above it.
+        c.Line(box.x,box.y-5,box.Right(),box.y-5,D2D1::ColorF(1,1,1,.14f));
+        const CalendarRect titleRect{box.x,box.y,box.width-30,titleH};
+        const CalendarRect addRect{box.Right()-26,box.y-1,26,22};
+        a.progressBox=box;a.progressTitle=titleRect;a.progressAdd=addRect;
+        c.Text(L"进度",titleRect,12,dim,DWRITE_FONT_WEIGHT_SEMI_BOLD,false);
+        c.Rounded(addRect,7,D2D1::ColorF(1,1,1,.08f));
+        c.Line(addRect.x+7,addRect.y+11,addRect.x+19,addRect.y+11,accent,1.8f);
+        c.Line(addRect.x+13,addRect.y+5,addRect.x+13,addRect.y+17,accent,1.8f);
+        const CalendarRect listRect{box.x,box.y+titleH+4.0f,box.width,std::max(0.0f,box.height-titleH-4.0f)};
+        a.progressArea=listRect;
+        std::vector<std::size_t> order;
+        if(view.progress){
+            for(std::size_t i=0;i<view.progress->size();++i)if(!(*view.progress)[i].completed)order.push_back(i);
+            for(std::size_t i=0;i<view.progress->size();++i)if((*view.progress)[i].completed)order.push_back(i);
+        }
+        const float rowH=25,previewH=17,gap=4;
+        std::vector<float> rowsHeight(order.size(),rowH);
+        float total=0;
+        for(std::size_t n=0;n<order.size();++n){
+            const auto& item=(*view.progress)[order[n]];
+            const bool has=view.progressTexts&&n<order.size()&&order[n]<view.progressTexts->size()&&!(*view.progressTexts)[order[n]].empty();
+            // Preview sits under its title; it never shows for completed items.
+            const bool preview=has&&!item.completed;
+            rowsHeight[n]=rowH+(preview?previewH:0)+gap;
+            total+=rowsHeight[n];
+        }
+        a.progressTotal=total;a.progressMaxScroll=std::max(0.0f,total-listRect.height);
+        const float scroll=std::clamp(view.boardProgressScroll,0.0f,a.progressMaxScroll);
+        if(order.empty()){
+            if(listRect.height>=18)c.Text(L"还没有进度事项，点上方 ＋ 新建",{listRect.x,listRect.y,listRect.width,18},12,dim,DWRITE_FONT_WEIGHT_NORMAL,false);
+        }
+        c.Clip(listRect);
+        float y=listRect.y-scroll;
+        bool shownDoneHeading=false;
+        for(std::size_t n=0;n<order.size();++n){
+            const auto i=order[n];const auto& item=(*view.progress)[i];
+            // A small heading separates closed items from active ones.
+            if(item.completed&&!shownDoneHeading&&std::any_of(order.begin(),order.end(),[&](std::size_t k){return !(*view.progress)[k].completed;})){
+                shownDoneHeading=true;
+                if(y+16>listRect.y&&y<listRect.Bottom())c.Text(L"已结办",{listRect.x,y,listRect.width,16},11,dim,DWRITE_FONT_WEIGHT_SEMI_BOLD,false);
+                y+=18;total+=18;a.progressTotal=total;a.progressMaxScroll=std::max(0.0f,total-listRect.height);
+            }
+            const float h=rowsHeight[n]-gap;
+            const CalendarRect r{listRect.x,y,listRect.width,h};
+            if(r.Bottom()>listRect.y&&r.y<listRect.Bottom()){
+                const CalendarRect check{listRect.x+2,y+(rowH-16)/2,16,16};
+                if(item.completed){
+                    c.Rounded(check,8,D2D1::ColorF(0x34c759u,1));
+                    c.Line(check.x+4,check.y+8.5f,check.x+7,check.y+11.5f,D2D1::ColorF(1,1,1,1),1.6f);
+                    c.Line(check.x+7,check.y+11.5f,check.x+12.5f,check.y+5,D2D1::ColorF(1,1,1,1),1.6f);
+                }else c.Rounded(check,8,Color(prefs.TextColor(),.7f),1.4f);
+                const float titleLeft=check.Right()+10;
+                Title(c,TodoWide(item.title),{titleLeft,y,std::max(0.0f,listRect.Right()-titleLeft),rowH},13,
+                    Color(prefs.TextColor(),item.completed?.55f:1),DWRITE_FONT_WEIGHT_MEDIUM,item.completed);
+                bool hasPreview=false;
+                if(!item.completed&&view.progressTexts&&i<view.progressTexts->size()&&!(*view.progressTexts)[i].empty()){
+                    hasPreview=true;
+                    const float pw=c.Measure((*view.progressTexts)[i],11,DWRITE_FONT_WEIGHT_NORMAL);
+                    const float maxW=std::max(0.0f,listRect.Right()-titleLeft-52);
+                    std::wstring previewText=(*view.progressTexts)[i];
+                    if(pw>maxW&&previewText.size()>1){
+                        // Trim until it fits with an ellipsis.
+                        while(previewText.size()>1&&c.Measure(previewText+L"…",11,DWRITE_FONT_WEIGHT_NORMAL)>maxW)previewText.pop_back();
+                        previewText+=L"…";
+                    }
+                    c.Text(previewText,{titleLeft,y+rowH-1,maxW,previewH},11,Color(prefs.TextColor(),.62f),DWRITE_FONT_WEIGHT_NORMAL,false);
+                }
+                CalendarProgressLayoutRow row;
+                row.index=i;row.completed=item.completed;row.hasPreview=hasPreview;
+                row.row=Clipped(r,listRect);
+                row.edit=row.row;
+                row.check=Clipped({check.x-4,check.y-4,check.width+8,check.height+8},listRect);
+                a.progressRows.push_back(row);
+            }
+            y+=h+gap;
+        }
+        c.Unclip();
+        if(a.progressMaxScroll>0)ScrollThumb(c,listRect,scroll,a.progressMaxScroll);
+    }
     // Month on the right: today filled, the selected day ringed, a dot on days with todos.
     for(int i=0;i<7;++i)c.Text(kDays[(i+calendar::WeekStartsOn(prefs.theme))%7],{l.weekdays.x+static_cast<float>(i)*l.weekdays.width/7,l.weekdays.y,l.weekdays.width/7,l.weekdays.height},l.weekdayFont,dim);
     for(int i=0;i<42;++i){

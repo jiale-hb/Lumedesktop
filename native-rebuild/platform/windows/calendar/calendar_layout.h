@@ -16,6 +16,8 @@ struct CalendarLayout {
     // Todo theme ("待办日历"): date heading, today button, next-item card, the
     // selected day's schedule and the upcoming list below.
     CalendarRect boardHeading,boardToday,boardNext,boardDay,boardUpcoming;
+    // 全 view: the work-progress ("进度") block between the schedule and upcoming lists.
+    CalendarRect progressBox;
     // The 全/日/周/月 switcher, and the area the day/week/month views fill.
     std::array<CalendarRect,4> boardViews{};
     CalendarRect boardBody;

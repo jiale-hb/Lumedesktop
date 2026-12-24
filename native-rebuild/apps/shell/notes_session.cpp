@@ -35,6 +35,13 @@ std::string LocalDay() {
     std::snprintf(text, sizeof text, "%04d-%02d-%02d", value.wYear, value.wMonth, value.wDay);
     return text;
 }
+// Progress data sits beside the notes document as progress.json.
+std::string ProgressPath(const std::string &notesPath) {
+    if (notesPath.empty()) return {};
+    const auto slash = notesPath.find_last_of("/\\");
+    const auto dir = slash == std::string::npos ? std::string{} : notesPath.substr(0, slash + 1);
+    return dir + "progress.json";
+}
 std::wstring WideUtf8(const std::string &text) {
     if (text.empty()) return {};
     const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -284,6 +291,7 @@ struct NotesSession::Impl {
             state = {};
             error = "load";
         }
+        LoadProgress();
         const auto loaded = widgetStore.Load(options.widgetPath);
         prefs = loaded.value;
         if (!state.desktopLayoutKnown && load != notes::LoadStatus::Failed) {
@@ -592,6 +600,124 @@ struct NotesSession::Impl {
         return nullptr;
     }
     bool workLogOpen() const { return workLog_.IsOpen(); }
+    bool progressOpen() const { return progressWindow_.IsOpen(); }
+    // ---- Work progress (进度表) ----
+    void LoadProgress() {
+        progressStore = {};
+        progressPath = ProgressPath(options.notesPath);
+        if (progressPath.empty()) return;
+        std::string bytes;
+        if (!files.Read(progressPath, bytes)) return;
+        core::progress::Store decoded;
+        if (core::progress::Decode(bytes, decoded)) progressStore = std::move(decoded);
+        else lume::platform::windows::diag::Log("notes", "progress load failed");
+    }
+    bool SaveProgress() {
+        if (progressPath.empty()) return false;
+        const bool ok = files.Write(progressPath, core::progress::Encode(progressStore));
+        if (!ok) lume::platform::windows::diag::Log("notes", "progress save failed");
+        return ok;
+    }
+    core::progress::Item *ProgressFind(const std::string &id) {
+        for (auto &item : progressStore.items)
+            if (item.id == id) return &item;
+        return nullptr;
+    }
+    void NotifyProgress() {
+        Notify();
+    }
+    std::wstring ProgressPreview(const core::progress::Item &item) const {
+        if (item.entries.empty()) return {};
+        const auto text = WideUtf8(item.entries.front().text);
+        return text.size() > 40 ? text.substr(0, 40) + L"…" : text;
+    }
+    std::string NewProgressId() {
+        char text[48]{};
+        for (;;) {
+            std::snprintf(text, sizeof text, "p-%llx-%x", static_cast<unsigned long long>(now()), ++counter);
+            if (!ProgressFind(text)) return text;
+        }
+    }
+    void OpenProgressEditor(const std::string &id) {
+        const auto *item = ProgressFind(id);
+        if (!item) return;
+        const auto progressId = id;
+        std::vector<ProgressWindow::Entry> entries;
+        for (const auto &entry : item->entries) entries.push_back({entry.id, entry.date, entry.text});
+        const std::wstring title = WideUtf8(item->title);
+        if (progressWindow_.IsOpen()) progressWindow_.Close();
+        const bool opened = progressWindow_.Open(instance, L"工作进度表", title, entries, LocalDay(),
+            [this, progressId](const std::string &newTitle, const std::vector<ProgressWindow::Entry> &next) {
+                auto *target = ProgressFind(progressId);
+                if (!target) return false;
+                core::progress::Item candidate = *target;
+                candidate.title = newTitle;
+                candidate.entries.clear();
+                for (const auto &entry : next) {
+                    core::progress::Item::Entry converted{entry.id, entry.date, entry.text};
+                    if (entry.text.size() > core::progress::MaxEntryBytes || !core::progress::ValidDate(entry.date) ||
+                        !core::progress::ValidId(entry.id))
+                        return false;
+                    candidate.entries.push_back(std::move(converted));
+                }
+                if (candidate.title.empty() || candidate.title.size() > core::progress::MaxTitleBytes) return false;
+                if (candidate.entries.size() > core::progress::MaxEntriesPerItem) return false;
+                candidate.updatedAt = std::max(now(), target->updatedAt + 1);
+                if (!core::progress::ValidItem(candidate)) return false;
+                *target = std::move(candidate);
+                const bool saved = SaveProgress();
+                if (saved) { lume::platform::windows::diag::Log("notes", "progress saved id=" + progressId); NotifyProgress(); }
+                return saved;
+            });
+        if (!opened) lume::platform::windows::diag::Log("notes", "progress editor failed");
+        NotifyProgress();
+    }
+    void ToggleProgressItem(const std::string &id) {
+        auto *item = ProgressFind(id);
+        if (!item) return;
+        item->completed = !item->completed;
+        item->completedAt = item->completed ? now() : 0;
+        item->updatedAt = std::max(now(), item->updatedAt + 1);
+        if (SaveProgress()) {
+            lume::platform::windows::diag::Log("notes", std::string("progress ") + (item->completed ? "completed" : "restored") + " id=" + id);
+            NotifyProgress();
+        }
+    }
+    std::string CreateProgressItem() {
+        if (progressStore.items.size() >= core::progress::MaxItems) return {};
+        core::progress::Item item;
+        item.id = NewProgressId();
+        item.createdAt = item.updatedAt = now();
+        // A new item is titled in the editor; keep it valid until then with a default title.
+        item.title = "新进度事项";
+        progressStore.items.push_back(item);
+        const auto id = item.id;
+        SaveProgress();
+        return id;
+    }
+    // Rows for the calendar: active items by newest activity first, then completed ones.
+    std::vector<core::progress::Row> ProgressRows() const {
+        std::vector<core::progress::Row> rows;
+        for (const auto &item : progressStore.items) {
+            core::progress::Row row;
+            row.id = item.id;
+            row.title = item.title;
+            row.completed = item.completed;
+            row.entryCount = item.entries.size();
+            if (!item.entries.empty()) {
+                row.lastDate = item.entries.front().date;
+                row.preview = item.entries.front().text;
+            }
+            rows.push_back(std::move(row));
+        }
+        std::stable_sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) {
+            if (a.completed != b.completed) return !a.completed;
+            return a.lastDate > b.lastDate;
+        });
+        return rows;
+    }
+    std::string Today() const { return LocalDay(); }
+    void ShutdownProgress() { progressWindow_.Close(); }
     bool OpenWindow() {
         if (stopped || options.verification)
             return false;
@@ -699,6 +825,7 @@ struct NotesSession::Impl {
             return;
         stopped = true;
         workLog_.Close();
+        progressWindow_.Close();
         page.Close();
         for (auto &[id, entry] : desktops) entry->window.Close();
     }
@@ -721,6 +848,12 @@ struct NotesSession::Impl {
     notes::LoadStatus load = notes::LoadStatus::Fresh;
     widget::Preferences prefs = widget::Defaults(Limits);
     std::map<std::string, std::optional<Pending>> pendings;
+    // Work-progress list, stored in progress.json beside notes.json.
+    core::progress::Store progressStore;
+    std::string progressPath;
+    ProgressWindow progressWindow_;
+    // In-page work log (kept for the manager page; the calendar now opens the native editor).
+    std::map<std::string, std::string> progressIds;
     std::string editOnOpen, focusOnOpen;
     std::string error;
     unsigned counter = 0;
@@ -746,13 +879,22 @@ std::optional<std::vector<std::wstring>> NotesSession::HandleMessage(const std::
     }
     return replies;
 }
-bool NotesSession::Active() const { return impl_->Running() || impl_->page.IsOpen() || impl_->workLogOpen(); }
+bool NotesSession::Active() const { return impl_->Running() || impl_->page.IsOpen() || impl_->workLogOpen() || impl_->progressOpen(); }
 bool NotesSession::OpenWindow() { return impl_->OpenWindow(); }
 std::vector<std::string> NotesSession::DatedDays() const { return impl_->DatedDays(); }
 bool NotesSession::OpenNoteForDay(const std::string &day) { return impl_->OpenNoteForDay(day); }
 std::string NotesSession::PrepareDayNote(const std::string &day) { return impl_->PrepareDayNote(day); }
 bool NotesSession::EditDayNote(const std::string &day) { return impl_->EditDayNote(day); }
 std::string NotesSession::DayNotePreview(const std::string &day) const { return impl_->DayNotePreview(day); }
+std::vector<core::progress::Row> NotesSession::ProgressRows() const { return impl_->ProgressRows(); }
+void NotesSession::ToggleProgress(const std::string &id) { impl_->ToggleProgressItem(id); }
+void NotesSession::EditProgress(const std::string &id) { impl_->OpenProgressEditor(id); }
+void NotesSession::CreateProgress() {
+    if (impl_->stopped || impl_->options.verification) return;
+    const auto id = impl_->CreateProgressItem();
+    if (!id.empty()) { impl_->NotifyProgress(); impl_->OpenProgressEditor(id); }
+}
+std::string NotesSession::Today() const { return impl_->Today(); }
 std::wstring NotesSession::State() const { return impl_->State(); }
 bool NotesSession::Running() const { return impl_->Running(); }
 HWND NotesSession::Handle() const { return impl_->Handle(); }

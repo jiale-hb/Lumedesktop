@@ -3,6 +3,7 @@
 #include "core/calendar/calendar_model.h"
 #include "core/calendar/calendar_settings.h"
 #include "platform/windows/calendar/calendar_todo_view.h"
+#include "core/progress/progress_store.h"
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -26,7 +27,7 @@ struct CalendarRenderState {
     // Day/week views of the todo theme: scrolled DIPs, or negative to start near the first event.
     float boardScroll=-1;
     // 全 view: the day's schedule and the upcoming list scroll on their own.
-    float boardDayScroll=0,boardUpcomingScroll=0;
+    float boardDayScroll=0,boardUpcomingScroll=0,boardProgressScroll=0;
     // 日/周: Ctrl+wheel zoom of the hour height.
     float boardZoom=1;
     // 月: each day cell scrolls its own items; reset when the month changes.
@@ -41,6 +42,10 @@ struct CalendarRenderState {
     const std::map<std::string,std::wstring>* noteTexts=nullptr;
     todo::Millis now=0;
     std::wstring todoStatus;
+    // Work-progress list (进度表) for the todo theme's left panel; newest entry
+    // preview text per row, parallel to the row list.
+    const std::vector<core::progress::Row>* progress=nullptr;
+    const std::vector<std::wstring>* progressTexts=nullptr;
 };
 struct CalendarPickerRenderState { int year=2026,month=1,focus=3; bool editing=false; std::wstring draft; calendar::Date selected,today; std::size_t caret=0; bool selectAll=false,materialReady=false,opaque=false; };
 // Shared Segoe UI / YaHei UI foreground. WidgetMaterialRuntime composes native

@@ -27,6 +27,8 @@ public:
     void RefreshTodos(){if(runtime_.IsRunning())runtime_.RefreshTodos();}
     void BindNotes(platform::windows::CalendarNotesPort port){runtime_.BindNotes(std::move(port));if(runtime_.IsRunning())runtime_.RefreshNotes();}
     void RefreshNotes(){if(runtime_.IsRunning())runtime_.RefreshNotes();}
+    void BindProgress(platform::windows::CalendarProgressPort port){runtime_.BindProgress(std::move(port));if(runtime_.IsRunning())runtime_.RefreshProgress();}
+    void RefreshProgress(){if(runtime_.IsRunning())runtime_.RefreshProgress();}
     void SetWeather(platform::windows::CalendarWeather weather){runtime_.SetWeather(std::move(weather));}
     void SetWeatherConsumer(std::function<void(bool)>);
     // Whether this calendar shows the weather right now (样式四 while running).

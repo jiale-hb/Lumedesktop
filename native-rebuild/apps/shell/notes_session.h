@@ -1,5 +1,6 @@
 #pragma once
 #include "core/notes/notes_store.h"
+#include "core/progress/progress_store.h"
 #include "core/settings/file_store.h"
 #include "apps/shell/native_material_request.h"
 #include <windows.h>
@@ -55,6 +56,13 @@ class NotesSession final {
     bool EditDayNote(const std::string &day);
     // One-line preview of that day's newest note body (UTF-8, empty when none).
     std::string DayNotePreview(const std::string &day) const;
+    // Work-progress list for the calendar: snapped rows, plus open/edit/create actions.
+    std::vector<core::progress::Row> ProgressRows() const;
+    void ToggleProgress(const std::string &id);
+    void EditProgress(const std::string &id);
+    void CreateProgress();
+    // Today ("YYYY-MM-DD") used to date a new progress entry.
+    std::string Today() const;
     HWND Handle() const;
     const notes::NotesState &Snapshot() const;
     void Shutdown();

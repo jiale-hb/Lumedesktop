@@ -678,6 +678,7 @@ LRESULT CALLBACK NativeCalendarWindow::WindowProc(HWND w,UINT message,WPARAM wp,
             }
             if(self->preferences_.boardView==calendar::BoardView::All){
                 if(self->layout_.boardDay.Contains(x,y))v.boardDayScroll=std::clamp(v.boardDayScroll+delta*34,0.0f,a.dayMaxScroll);
+                else if(a.progressBox.width>0&&a.progressBox.Contains(x,y))v.boardProgressScroll=std::clamp(v.boardProgressScroll+delta*34,0.0f,a.progressMaxScroll);
                 else if(self->layout_.boardUpcoming.Contains(x,y))v.boardUpcomingScroll=std::clamp(v.boardUpcomingScroll+delta*50,0.0f,a.upcomingMaxScroll);
                 else return 0;
                 self->Paint();return 0;
