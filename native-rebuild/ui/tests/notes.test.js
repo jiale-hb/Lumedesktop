@@ -8,7 +8,7 @@ import { renderMarkdown } from "../notes-markdown.js";
 const jsdomPath = process.env.LUME_JSDOM_PATH;
 const { JSDOM } = jsdomPath ? createRequire(import.meta.url)(jsdomPath) : {};
 const summary = (note) => ({ id: note.id, title: note.title, preview: note.body.replace(/\s+/g, " ").slice(0, 80),
-  createdAt: note.createdAt, updatedAt: note.updatedAt, chars: characterCount(note.body), bytes: Buffer.byteLength(note.body) });
+  date: note.date || "", createdAt: note.createdAt, updatedAt: note.updatedAt, chars: characterCount(note.body), bytes: Buffer.byteLength(note.body) });
 const stateMessage = (notes, fields = {}) => ({ version: 1, type: "notes-state", enabled: false, running: false, windowOpen: true, locked: false,
   material: "frosted-glass", loadStatus: "loaded", error: "", pinnedId: "", notes: notes.map(summary),
   result: "snapshot", savedId: "", saved: false, ...fields });
@@ -30,14 +30,23 @@ test("notes commands and host messages are strictly validated", () => {
   assert.equal(validNotesCommand("save", { id: "n-1", title: "a\nb", part: "", index: 0, count: 1 }), false);
   assert.equal(validNotesCommand("save", { id: "n-1", title: "t", part: "", index: 1, count: 1 }), false);
   assert.equal(validNotesCommand("pin", { id: "n-1", value: true }), true);
+  assert.equal(validNotesCommand("setDate", { id: "n-1", date: "2026-12-23" }), true);
+  assert.equal(validNotesCommand("setDate", { id: "n-1", date: "" }), true);
+  assert.equal(validNotesCommand("setDate", { id: "n-1", date: "2026-13-01" }), false);
+  assert.equal(validNotesCommand("setDate", { id: "n-1" }), false);
   assert.equal(validNotesCommand("remove", {}), false);
   assert.equal(validNotesCommand("openWindow", {}), true);
   assert.equal(validNotesCommand("setActive", { value: false }), true);
   assert.equal(validNotesCommand("closeReady", {}), true);
-  const note = { id: "n-1", title: "标题", body: "正文", createdAt: 1, updatedAt: 2 };
+  const note = { id: "n-1", title: "标题", body: "正文", date: "2026-12-23", createdAt: 1, updatedAt: 2 };
   assert.equal(validHostMessage(stateMessage([note])), true);
   assert.equal(validHostMessage({ ...stateMessage([note]), extra: 1 }), false);
+  assert.equal(validHostMessage(stateMessage([{ ...note, date: "bad" }])), false);
   assert.equal(validNotesMessage({ version: 1, type: "notes-note", ...note }), true);
+  assert.equal(validNotesMessage({ version: 1, type: "notes-note", ...note, date: "" }), true);
+  assert.equal(validNotesMessage({ version: 1, type: "notes-note", id: "n-1", title: "t", body: "b", createdAt: 1, updatedAt: 2 }), false);
+  assert.equal(validNotesMessage({ version: 1, type: "notes-focus", id: "n-1" }), true);
+  assert.equal(validNotesMessage({ version: 1, type: "notes-focus", id: "../x" }), false);
   assert.equal(validNotesMessage({ version: 1, type: "notes-close" }), true);
   assert.equal(validHostMessage({ version: 1, type: "notes-chunk", id: "n-1", index: 3 }), false, "the manager only receives the summary");
   const posted = [], bridge = createBridge({ postMessage: (value) => posted.push(value) });
@@ -82,7 +91,7 @@ test("the page opens, edits, autosaves in parts and creates notes through the ho
   let nextTimer = 1;
   const timers = { setTimeout: (fn) => { const id = nextTimer++; pending.set(id, fn); return id; }, clearTimeout: (id) => pending.delete(id) };
   const runTimers = () => { for (const [id, fn] of [...pending]) { pending.delete(id); fn(); } };
-  const notes = [{ id: "n-1", title: "第一篇", body: "你好", createdAt: 1000, updatedAt: 2000 }];
+  const notes = [{ id: "n-1", title: "第一篇", body: "你好", date: "2026-12-23", createdAt: 1000, updatedAt: 2000 }];
   const sent = [];
   let page;
   const host = (action, fields) => {
@@ -97,7 +106,7 @@ test("the page opens, edits, autosaves in parts and creates notes through the ho
         Object.assign(note, { title: fields.title, body: parts, updatedAt: note.updatedAt + 1 });
         page.receive(stateMessage(notes, { result: "saved", savedId: note.id, saved: true }));
       } else if (action === "create") {
-        const note = { id: `n-${notes.length + 1}`, title: "", body: "", createdAt: 3000, updatedAt: 3000 };
+        const note = { id: `n-${notes.length + 1}`, title: "", body: "", date: "2026-12-24", createdAt: 3000, updatedAt: 3000 };
         notes.unshift(note);
         page.receive({ version: 1, type: "notes-note", ...note });
         page.receive(stateMessage(notes, { result: "applied", savedId: note.id, saved: true }));

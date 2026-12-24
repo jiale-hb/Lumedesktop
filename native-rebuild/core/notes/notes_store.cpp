@@ -1,4 +1,5 @@
 #include "core/notes/notes_store.h"
+#include "core/calendar/calendar_date.h"
 #include "vendor/nlohmann/json.hpp"
 #include <algorithm>
 #include <set>
@@ -65,10 +66,23 @@ bool ValidId(const std::string &id) noexcept {
         return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
     });
 }
+bool ValidDate(const std::string &date) noexcept {
+    if (date.empty()) return true;
+    if (date.size() != 10 || date[4] != '-' || date[7] != '-') return false;
+    int fields[3] = {0, 0, 0};
+    for (int part = 0; part < 3; ++part) {
+        const std::size_t start = part == 0 ? 0 : part == 1 ? 5 : 8;
+        for (std::size_t i = start; i < start + (part == 0 ? 4 : 2); ++i) {
+            if (date[i] < '0' || date[i] > '9') return false;
+            fields[part] = fields[part] * 10 + (date[i] - '0');
+        }
+    }
+    return calendar::IsValidDate({fields[0], fields[1], fields[2]});
+}
 bool ValidNote(const Note &note) noexcept {
     return ValidId(note.id) && note.title.size() <= MaxTitleBytes && note.body.size() <= MaxBodyBytes &&
            note.title.find_first_of("\r\n") == std::string::npos && ValidUtf8(note.title) && ValidUtf8(note.body) &&
-           note.createdAt >= 0 && note.updatedAt >= note.createdAt;
+           ValidDate(note.date) && note.createdAt >= 0 && note.updatedAt >= note.createdAt;
 }
 std::size_t CharacterCount(const std::string &text) noexcept {
     std::size_t at = 0, count = 0;
@@ -108,12 +122,16 @@ std::string Preview(const std::string &text, std::size_t maxCodePoints) {
 }
 std::string Encode(const NotesState &state) {
     Json notes = Json::array();
-    for (const auto &note : state.notes)
-        notes.push_back({{"id", note.id},
-                         {"title", note.title},
-                         {"body", note.body},
-                         {"createdAt", note.createdAt},
-                         {"updatedAt", note.updatedAt}});
+    for (const auto &note : state.notes) {
+        Json item{{"id", note.id},
+                  {"title", note.title},
+                  {"body", note.body},
+                  {"createdAt", note.createdAt},
+                  {"updatedAt", note.updatedAt}};
+        // Written only when set, so notes without a date stay byte-compatible with older builds.
+        if (!note.date.empty()) item["date"] = note.date;
+        notes.push_back(std::move(item));
+    }
     Json root{{"version", 1}, {"pinnedId", state.pinnedId}, {"notes", std::move(notes)}};
     if (state.desktopLayoutKnown) {
         root["desktopNotes"] = Json::array();
@@ -144,6 +162,11 @@ bool Decode(const std::string &text, NotesState &out) {
             note.id = value["id"].get<std::string>();
             note.title = value["title"].get<std::string>();
             note.body = value["body"].get<std::string>();
+            if (value.contains("date")) {
+                if (!value["date"].is_string()) return false;
+                note.date = value["date"].get<std::string>();
+                if (!ValidDate(note.date)) return false;
+            }
             if (!Stamp(value["createdAt"], note.createdAt) || !Stamp(value["updatedAt"], note.updatedAt) ||
                 !ValidNote(note) || !ids.insert(note.id).second)
                 return false;

@@ -68,7 +68,10 @@ int main() {
     Expect(notes::Preview(u8"中文中文", 2) == u8"中文", "preview keeps whole code points");
     Expect(!notes::ValidUtf8(std::string("\xc3", 1)) && notes::ValidUtf8(u8"😀"), "strict UTF-8");
     notes::NotesState sample;
-    sample.notes.push_back({"n-a", u8"标题", u8"正文\n第二行", 1, 2});
+    Expect(notes::ValidDate("") && notes::ValidDate("2026-12-23") && !notes::ValidDate("2026-02-30") &&
+               !notes::ValidDate("26-12-23") && !notes::ValidDate("2026-1-3"),
+           "note dates are empty or a real YYYY-MM-DD day");
+    sample.notes.push_back({"n-a", u8"标题", u8"正文\n第二行", "", 1, 2});
     sample.pinnedId = "n-a";
     notes::NotesState decoded;
     Expect(notes::Decode(notes::Encode(sample), decoded) && decoded.notes.size() == 1 &&
@@ -209,6 +212,30 @@ int main() {
         Expect(legacy.Restore() && legacy.Snapshot().desktopNotes.size() == 1 &&
                legacy.Snapshot().desktopNotes[0].id == "n-a" && legacy.Snapshot().desktopNotes[0].preferences.locked,
                "legacy pinned widget migrates without losing note or position");
+    }
+    {
+        // Dated notes ("work logs") shared with the calendar.
+        Files datedFiles;
+        auto datedOptions = options;
+        datedOptions.files = &datedFiles;
+        shell::NotesSession session(GetModuleHandleW(nullptr), datedOptions);
+        Expect(session.Restore(), "dated fresh restore");
+        auto created = *session.HandleMessage(Command({{"action", "create"}}));
+        const auto createdNote = Parse(created[0]);
+        const std::string id = createdNote["id"];
+        Expect(createdNote["date"].get<std::string>().size() == 10, "a new note defaults to the local day");
+        auto changed = *session.HandleMessage(Command({{"action", "setDate"}, {"id", id}, {"date", "2026-12-23"}}));
+        Expect(Parse(changed.back())["result"] == "applied" && Parse(changed.back())["saved"] == true, "setDate commits");
+        Expect(notes::Find(session.Snapshot(), id)->date == "2026-12-23", "date is stored on the note");
+        Expect(session.DatedDays().size() == 1 && session.DatedDays()[0] == "2026-12-23",
+               "dated days exposed to the calendar");
+        Expect(!session.HandleMessage(Command({{"action", "setDate"}, {"id", id}, {"date", "2026-13-01"}})),
+               "invalid dates are rejected by the protocol");
+        notes::NotesState reread;
+        Expect(notes::Decode(notes::Encode(session.Snapshot()), reread) && reread.notes[0].date == "2026-12-23",
+               "date survives a store round trip");
+        auto cleared = *session.HandleMessage(Command({{"action", "setDate"}, {"id", id}, {"date", ""}}));
+        Expect(Parse(cleared.back())["saved"] == true && session.DatedDays().empty(), "empty date detaches a note from the calendar");
     }
     {
         files.values["notes.json"] = "{broken";

@@ -85,8 +85,7 @@ export const widgets = [
   {
     id: "notes",
     title: "便签",
-    description: "双击桌面便签直接编辑，在设置中统一管理笔记。",
-    hidden: true,
+    description: "双击桌面便签直接编辑，在设置中统一管理笔记；给便签选个日期就能在日历里看到。",
   },
   {
     id: "organizer",

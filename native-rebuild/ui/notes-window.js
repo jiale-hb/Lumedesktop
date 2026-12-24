@@ -20,8 +20,10 @@ const send = (action, fields = {}) => {
 document.documentElement.dataset.notesMaterial = "fallback";
 const parameters = new URLSearchParams(location.hash.slice(1));
 const stickyId = /^[a-z0-9-]{1,64}$/.test(parameters.get("sticky") || "") ? parameters.get("sticky") : "";
+// Manager window opened for a dated note from the calendar ("#note=<id>").
+const focusNote = !stickyId && /^[a-z0-9-]{1,64}$/.test(parameters.get("note") || "") ? parameters.get("note") : "";
 const page = mountNotesPage(document.querySelector("#notes"), { send, renderMarkdown, createRichEditor: createNotesRichEditor,
-  stickyId, startEditing: parameters.get("edit") === "1" });
+  stickyId, startEditing: parameters.get("edit") === "1", focusNote });
 const root = document.querySelector("[data-notes-root]");
 if (!stickyId) {
   const close = document.createElement("button");

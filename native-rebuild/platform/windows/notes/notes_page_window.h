@@ -8,6 +8,8 @@
 namespace lume::platform::windows {
 struct NotesPageOptions {
     std::string noteId;
+    // Manager window only: selects this note on load ("#note="). Ignored in compact mode.
+    std::string focusNote;
     widget::Preferences preferences;
     bool edit = false;
     std::function<void(UINT)> menu;

@@ -18,10 +18,21 @@ const exact = (value, keys) =>
   Object.keys(value).length === keys.length && keys.every((key) => own(value, key));
 const stamp = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 253402300799999;
 const text = (value, max) => typeof value === "string" && value.length <= max;
+const validDate = (value) => {
+  if (typeof value !== "string") return false;
+  if (value === "") return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const year = Number(value.slice(0, 4)), month = Number(value.slice(5, 7)), day = Number(value.slice(8, 10));
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= days[month - 1];
+};
 
 export function validNotesCommand(action, fields = {}) {
   if (["snapshot", "create", "createDesktop", "openWindow", "closeReady"].includes(action)) return exact(fields, []);
   if (action === "open" || action === "delete") return exact(fields, ["id"]) && idPattern.test(fields.id);
+  if (action === "setDate") return exact(fields, ["id", "date"]) && idPattern.test(fields.id) && validDate(fields.date);
   if (action === "pin") return exact(fields, ["id", "value"]) && idPattern.test(fields.id) && typeof fields.value === "boolean";
   if (action === "setEnabled" || action === "setActive") return exact(fields, ["value"]) && typeof fields.value === "boolean";
   if (action === "save")
@@ -33,8 +44,8 @@ export function validNotesCommand(action, fields = {}) {
   return false;
 }
 const validSummary = (note) =>
-  exact(note, ["id", "title", "preview", "createdAt", "updatedAt", "chars", "bytes"]) &&
-  idPattern.test(note.id) && text(note.title, MAX_TITLE_BYTES) && text(note.preview, 400) &&
+  exact(note, ["id", "title", "preview", "date", "createdAt", "updatedAt", "chars", "bytes"]) &&
+  idPattern.test(note.id) && text(note.title, MAX_TITLE_BYTES) && text(note.preview, 400) && validDate(note.date) &&
   stamp(note.createdAt) && stamp(note.updatedAt) &&
   Number.isSafeInteger(note.chars) && note.chars >= 0 && Number.isSafeInteger(note.bytes) &&
   note.bytes >= 0 && note.bytes <= MAX_BODY_BYTES;
@@ -52,9 +63,10 @@ export function validNotesMessage(m) {
       ["snapshot", "applied", "saved"].includes(m.result) &&
       Array.isArray(m.notes) && m.notes.length <= MAX_NOTES && m.notes.every(validSummary);
   if (m?.type === "notes-note" || m?.type === "notes-update")
-    return exact(m, ["version", "type", "id", "title", "body", "createdAt", "updatedAt"]) &&
-      idPattern.test(m.id) && text(m.title, MAX_TITLE_BYTES) && text(m.body, MAX_BODY_BYTES) &&
+    return exact(m, ["version", "type", "id", "title", "body", "date", "createdAt", "updatedAt"]) &&
+      idPattern.test(m.id) && text(m.title, MAX_TITLE_BYTES) && text(m.body, MAX_BODY_BYTES) && validDate(m.date) &&
       stamp(m.createdAt) && stamp(m.updatedAt);
+  if (m?.type === "notes-focus") return exact(m, ["version", "type", "id"]) && idPattern.test(m.id);
   if (m?.type === "notes-close") return exact(m, ["version", "type"]);
   if (m?.type === "notes-chunk")
     return exact(m, ["version", "type", "id", "index"]) && idPattern.test(m.id) &&
@@ -140,7 +152,7 @@ export function notesPageMarkup() {
     <div class="NotesDocument" data-notes-document hidden>
       <div class="NotesHead">
         <input class="NotesTitle" data-notes-title maxlength="200" placeholder="${t("无标题笔记", "Untitled note")}" aria-label="${t("标题", "Title")}">
-        <div class="NotesMeta"><span data-notes-created></span><span class="NotesDot">·</span><span data-notes-chars></span><span class="NotesDot">·</span><span data-notes-saved></span></div>
+        <div class="NotesMeta"><input type="date" class="NotesDate" data-notes-date data-notes-needs-note aria-label="${t("日期", "Date")}" title="${t("日期", "Date")}"><span data-notes-created></span><span class="NotesDot">·</span><span data-notes-chars></span><span class="NotesDot">·</span><span data-notes-saved></span></div>
       </div>
       <div class="NotesFormat" role="toolbar" aria-label="${t("格式", "Format")}">${formats.map(([key, label, name]) =>
         `<button type="button" data-notes-format="${key}" title="${name}" aria-label="${name}">${escapeHtml(label)}</button>`).join("")}</div>
@@ -171,14 +183,15 @@ const storage = {
   set(key, value) { try { globalThis.localStorage?.setItem(`lume.notes.${key}`, value); } catch { /* optional */ } },
 };
 
-export function mountNotesPage(container, { send, timers = globalThis, renderMarkdown, createRichEditor, stickyId = "", startEditing = false } = {}) {
+export function mountNotesPage(container, { send, timers = globalThis, renderMarkdown, createRichEditor, stickyId = "", startEditing = false, focusNote = "" } = {}) {
   container.innerHTML = notesPageMarkup();
   const root = container.querySelector("[data-notes-root]");
   const $ = (selector) => root.querySelector(selector);
   const titleInput = $("[data-notes-title]"), editor = $("[data-notes-editor]"), preview = $("[data-notes-preview]");
+  const dateInput = $("[data-notes-date]");
   const list = $("[data-notes-list]"), search = $("[data-notes-search]"), file = $("[data-notes-file]");
   let state = null, current = null, dirty = false, saving = null, saveTimer = 0, previewTimer = 0;
-  let pendingOpen = "", creating = 0, imports = [], afterSave = [], disposed = false, retiring = false, notice = "";
+  let pendingOpen = "", pendingFocus = idPattern.test(focusNote) ? focusNote : "", creating = 0, imports = [], afterSave = [], disposed = false, retiring = false, notice = "";
   let rich = null, richBody = null, formulaKind = "";
   let conflict = false;
   const conflictPanel = container.ownerDocument.createElement("div");
@@ -248,7 +261,7 @@ export function mountNotesPage(container, { send, timers = globalThis, renderMar
       const active = note.id === current?.id;
       const title = active ? titleInput.value : note.title;
       return `<button type="button" class="NotesItem${active ? " is-active" : ""}" role="option" aria-selected="${active}" data-notes-open="${note.id}">
-        <span class="NotesItemHead"><strong>${escapeHtml(title || t("无标题笔记", "Untitled note"))}</strong><span>${day(note.updatedAt)}</span></span>
+        <span class="NotesItemHead"><strong>${escapeHtml(title || t("无标题笔记", "Untitled note"))}</strong><span>${escapeHtml(note.date || day(note.updatedAt))}</span></span>
         <span class="NotesItemPreview">${escapeHtml(note.preview || t("空白笔记", "Empty note"))}</span>
         <span class="NotesItemMeta">${clock(note.updatedAt)}<i>·</i>${t(`${note.chars} 字`, `${note.chars} chars`)}${onDesktop(note.id) ? `<i>·</i>${t("桌面", "Desktop")}` : ""}</span></button>`;
     }).join("") || `<p class="NotesListEmpty">${query ? t("没有匹配的笔记", "No matching notes") : t("还没有笔记", "No notes yet")}</p>`;
@@ -316,6 +329,7 @@ export function mountNotesPage(container, { send, timers = globalThis, renderMar
     conflict = false; conflictPanel.hidden = true;
     current = { id: note.id, createdAt: note.createdAt, updatedAt: note.updatedAt };
     titleInput.value = note.title;
+    dateInput.value = note.date || "";
     editor.value = note.body;
     closeFormula();
     if (rich) { rich.setMarkdown(note.body); richBody = note.body; }
@@ -400,6 +414,12 @@ export function mountNotesPage(container, { send, timers = globalThis, renderMar
 
   function receive(message) {
     if (disposed) return;
+    if (message.type === "notes-focus") {
+      // The calendar asked to show a day's note in the already-open manager window.
+      pendingFocus = "";
+      open(message.id);
+      return;
+    }
     if (message.type === "notes-update") {
       if (retiring || message.id !== current?.id) return;
       if (message.title === titleInput.value && message.body === editor.value) {
@@ -499,7 +519,8 @@ export function mountNotesPage(container, { send, timers = globalThis, renderMar
       dirty = false;
     }
     if (!current && !pendingOpen && !creating && state.notes.length) {
-      const last = compact ? stickyId : storage.get("last");
+      const last = compact ? stickyId : (pendingFocus || storage.get("last"));
+      pendingFocus = "";
       if (!compact || summary(stickyId)) open(summary(last) ? last : state.notes[0].id);
     }
     renderChrome();
@@ -647,6 +668,10 @@ export function mountNotesPage(container, { send, timers = globalThis, renderMar
   root.addEventListener("dblclick", onDoubleClick);
   titleInput.addEventListener("input", () => { edited(); renderList(); });
   titleInput.addEventListener("keydown", onTitleKey);
+  dateInput.addEventListener("change", () => {
+    if (!current || state?.loadStatus === "failed") return;
+    post("setDate", { id: current.id, date: dateInput.value });
+  });
   editor.addEventListener("input", edited);
   editor.addEventListener("keyup", renderLine);
   editor.addEventListener("click", renderLine);

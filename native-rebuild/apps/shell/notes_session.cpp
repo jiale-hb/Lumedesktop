@@ -1,5 +1,6 @@
 #include "apps/shell/notes_session.h"
 #include "core/widget/widget_preferences_store.h"
+#include "platform/windows/diagnostics/runtime_log.h"
 #include "platform/windows/local_settings_file_store.h"
 #include "platform/windows/notes/notes_page_window.h"
 #include "platform/windows/widget_ui/LumeWidgetMenu.h"
@@ -23,9 +24,17 @@ notes::Millis SystemNow() {
     const auto ticks = (static_cast<std::uint64_t>(file.dwHighDateTime) << 32) | file.dwLowDateTime;
     return static_cast<notes::Millis>(ticks / 10000ULL - 11644473600000ULL);
 }
+// Local calendar day ("YYYY-MM-DD"), the default date of a new note.
+std::string LocalDay() {
+    SYSTEMTIME value{};
+    GetLocalTime(&value);
+    char text[16]{};
+    std::snprintf(text, sizeof text, "%04d-%02d-%02d", value.wYear, value.wMonth, value.wDay);
+    return text;
+}
 std::wstring Ascii(const std::string &json) { return {json.begin(), json.end()}; }
 struct Message {
-    std::string action, id, title, part;
+    std::string action, id, title, part, date;
     int index = 0, count = 0;
     bool value = false;
     std::optional<notes::Millis> baseUpdatedAt;
@@ -65,6 +74,11 @@ std::optional<Message> Parse(const std::wstring &input) {
         if (m.action == "open" || m.action == "delete")
             return exact({"id"}) && text("id", m.id) && notes::ValidId(m.id) ? std::optional<Message>(m)
                                                                                 : std::nullopt;
+        if (m.action == "setDate")
+            return exact({"id", "date"}) && text("id", m.id) && notes::ValidId(m.id) && text("date", m.date) &&
+                           notes::ValidDate(m.date)
+                       ? std::optional<Message>(m)
+                       : std::nullopt;
         if (m.action == "pin")
             return exact({"id", "value"}) && text("id", m.id) && notes::ValidId(m.id) && json["value"].is_boolean() &&
                            ((m.value = json["value"].get<bool>()), true)
@@ -292,6 +306,7 @@ struct NotesSession::Impl {
             list.push_back({{"id", note.id},
                             {"title", note.title},
                             {"preview", notes::Preview(note.body, 80)},
+                            {"date", note.date},
                             {"createdAt", note.createdAt},
                             {"updatedAt", note.updatedAt},
                             {"chars", notes::CharacterCount(note.body)},
@@ -325,6 +340,7 @@ struct NotesSession::Impl {
                           {"id", note.id},
                           {"title", note.title},
                           {"body", note.body},
+                          {"date", note.date},
                           {"createdAt", note.createdAt},
                           {"updatedAt", note.updatedAt}}
                          .dump(-1, ' ', true));
@@ -381,6 +397,7 @@ struct NotesSession::Impl {
             auto candidate = state;
             notes::Note note;
             note.id = NewId();
+            note.date = LocalDay();
             note.createdAt = note.updatedAt = now();
             candidate.notes.push_back(note);
             const bool ok = Commit(std::move(candidate));
@@ -396,6 +413,7 @@ struct NotesSession::Impl {
             auto candidate = state;
             notes::Note note;
             note.id = NewId();
+            note.date = LocalDay();
             note.createdAt = note.updatedAt = now();
             candidate.notes.push_back(note);
             candidate.desktopLayoutKnown = true;
@@ -427,6 +445,27 @@ struct NotesSession::Impl {
             const bool ok = candidate.notes.size() != before && Commit(std::move(candidate));
             if (ok) Runtime(prefs);
             out.push_back(State("applied", {}, ok));
+        } else if (m.action == "setDate") {
+            auto candidate = state;
+            auto found = std::find_if(candidate.notes.begin(), candidate.notes.end(),
+                                      [&](const auto &note) { return note.id == m.id; });
+            if (found == candidate.notes.end()) {
+                error = "not-found";
+                out.push_back(State("applied"));
+                return out;
+            }
+            if (found->date == m.date) {
+                out.push_back(State("applied"));
+                return out;
+            }
+            found->date = m.date;
+            if (!notes::ValidNote(*found)) {
+                error = "invalid";
+                out.push_back(State("applied"));
+                return out;
+            }
+            const bool ok = Commit(std::move(candidate));
+            out.push_back(State("applied", m.id, ok));
         } else if (m.action == "pin") {
             auto candidate = state;
             if (!notes::Find(candidate, m.id)) {
@@ -531,12 +570,55 @@ struct NotesSession::Impl {
     bool OpenWindow() {
         if (stopped || options.verification)
             return false;
+        NotesPageOptions pageOptions;
+        pageOptions.focusNote = focusOnOpen;
+        focusOnOpen.clear();
         return page.Open(
             instance,
             [this](const std::wstring &message) {
                 Dispatch(message, "manager", page);
             },
-            [this] { Notify(); }, options.webviewProfile);
+            [this] { Notify(); }, options.webviewProfile, pageOptions);
+    }
+    // Days ("YYYY-MM-DD") that currently own at least one note; the calendar marks them.
+    std::vector<std::string> DatedDays() const {
+        std::vector<std::string> out;
+        for (const auto &note : state.notes)
+            if (!note.date.empty() && std::find(out.begin(), out.end(), note.date) == out.end())
+                out.push_back(note.date);
+        return out;
+    }
+    // Open the newest note of a day, creating an empty dated note when the day has none.
+    bool OpenNoteForDay(const std::string &day) {
+        if (stopped || options.verification || day.empty() || !notes::ValidDate(day))
+            return false;
+        // state.notes is ordered newest first, so the first match is the latest note of that day.
+        std::string id;
+        for (const auto &note : state.notes)
+            if (note.date == day) { id = note.id; break; }
+        if (id.empty()) {
+            if (state.notes.size() >= notes::MaxNotes) { error = "limit"; return false; }
+            auto candidate = state;
+            notes::Note note;
+            note.id = NewId();
+            note.date = day;
+            note.createdAt = note.updatedAt = now();
+            candidate.notes.push_back(note);
+            const auto created = note.id;
+            if (!Commit(std::move(candidate)))
+                return false;
+            id = created;
+            lume::platform::windows::diag::Log("notes", "created dated note for " + day);
+        }
+        lume::platform::windows::diag::Log("notes", "open-day " + day + " id=" + id);
+        if (page.IsOpen())
+            page.Post(Ascii(Json{{"version", 1}, {"type", "notes-focus"}, {"id", id}}.dump()));
+        else {
+            focusOnOpen = id;
+            if (!OpenWindow()) { focusOnOpen.clear(); return false; }
+        }
+        Notify();
+        return true;
     }
     void Shutdown() {
         if (stopped)
@@ -564,7 +646,7 @@ struct NotesSession::Impl {
     notes::LoadStatus load = notes::LoadStatus::Fresh;
     widget::Preferences prefs = widget::Defaults(Limits);
     std::map<std::string, std::optional<Pending>> pendings;
-    std::string editOnOpen;
+    std::string editOnOpen, focusOnOpen;
     std::string error;
     unsigned counter = 0;
     bool stopped = false, applying = false, restored = false, restoreOk = false;
@@ -590,6 +672,8 @@ std::optional<std::vector<std::wstring>> NotesSession::HandleMessage(const std::
 }
 bool NotesSession::Active() const { return impl_->Running() || impl_->page.IsOpen(); }
 bool NotesSession::OpenWindow() { return impl_->OpenWindow(); }
+std::vector<std::string> NotesSession::DatedDays() const { return impl_->DatedDays(); }
+bool NotesSession::OpenNoteForDay(const std::string &day) { return impl_->OpenNoteForDay(day); }
 std::wstring NotesSession::State() const { return impl_->State(); }
 bool NotesSession::Running() const { return impl_->Running(); }
 HWND NotesSession::Handle() const { return impl_->Handle(); }

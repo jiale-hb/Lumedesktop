@@ -374,7 +374,10 @@ struct NotesPageWindow::State : std::enable_shared_from_this<State> {
         view->add_NewWindowRequested(windows.Get(), &token);
         Layout();
         controller->put_IsVisible(TRUE);
-        const auto url = std::wstring(kPageUrl) + (Compact() ? L"#sticky=" + std::wstring(options.noteId.begin(), options.noteId.end()) + (options.edit ? L"&edit=1" : L"") : L"");
+        const auto hash = Compact()
+            ? L"#sticky=" + std::wstring(options.noteId.begin(), options.noteId.end()) + (options.edit ? L"&edit=1" : L"")
+            : (!options.focusNote.empty() ? L"#note=" + std::wstring(options.focusNote.begin(), options.focusNote.end()) : L"");
+        const auto url = std::wstring(kPageUrl) + hash;
         if (FAILED(view->Navigate(url.c_str())))
             Fail();
     }

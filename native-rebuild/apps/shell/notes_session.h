@@ -43,6 +43,10 @@ class NotesSession final {
     bool Active() const;
     // Opens (or focuses) the full notes window. Never in verification.
     bool OpenWindow();
+    // Calendar link: "YYYY-MM-DD" days that currently own a note.
+    std::vector<std::string> DatedDays() const;
+    // Opens the newest note of that day, creating an empty dated note when the day has none.
+    bool OpenNoteForDay(const std::string &day);
     HWND Handle() const;
     const notes::NotesState &Snapshot() const;
     void Shutdown();

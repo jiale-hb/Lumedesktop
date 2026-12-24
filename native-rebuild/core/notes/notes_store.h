@@ -10,6 +10,8 @@ namespace lume::notes {
 using Millis = std::int64_t;
 struct Note {
     std::string id, title, body;
+    // Local day ("YYYY-MM-DD") the note belongs to, such as a work log entry; empty when unset.
+    std::string date;
     Millis createdAt = 0, updatedAt = 0;
 };
 // Notes are ordered most recently edited first.
@@ -30,6 +32,8 @@ enum class LoadStatus { Fresh, Loaded, Failed };
 
 bool ValidUtf8(const std::string &text) noexcept;
 bool ValidId(const std::string &id) noexcept;
+// Empty (no date) or a real Gregorian day written as YYYY-MM-DD.
+bool ValidDate(const std::string &date) noexcept;
 bool ValidNote(const Note &note) noexcept;
 // Non-whitespace code points, the reference editor's word count for CJK text.
 std::size_t CharacterCount(const std::string &text) noexcept;
