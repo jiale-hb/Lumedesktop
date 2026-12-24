@@ -275,7 +275,36 @@ void NativeCalendarWindow::CommitBounds(bool automatic) {
 }
 void NativeCalendarWindow::ShowMenu(POINT position) {
     if(menuOpen_||!window_)return;
-    dayTooltip_.Hide();picker_.Close();MenuGraphics graphics;if(!graphics.valid)return;
+    dayTooltip_.Hide();picker_.Close();
+    // A right-click on a date offers that day's actions: its work-log note and a
+    // new schedule. Everywhere else keeps the widget's own context menu.
+    {
+        POINT client=position;ScreenToClient(window_,&client);
+        const float x=static_cast<float>(client.x)*96/dpi_,y=static_cast<float>(client.y)*96/dpi_;
+        const auto hit=HitTest(x,y);
+        if(hit.kind==CalendarHitKind::Day&&hit.day>=0){
+            const auto cell=model_.Grid()[static_cast<std::size_t>(hit.day)];
+            if(cell.currentMonth&&cell.selectable){
+                model_.SelectDate(cell.date);view_.boardDayScroll=0;view_.boardScroll=-1;Paint();
+                if(!window_)return;
+                const bool noted=std::find(noteDays_.begin(),noteDays_.end(),cell.date)!=noteDays_.end();
+                HMENU menu=CreatePopupMenu();
+                if(!menu)return;
+                AppendMenuW(menu,MF_STRING,1,noted?L"编辑当天工作记录":L"新建工作记录");
+                if(view_.todoAvailable)AppendMenuW(menu,MF_STRING,2,L"新建日程");
+                SetMenuDefaultItem(menu,1,FALSE);
+                menuOpen_=true;
+                const auto command=TrackPopupMenuEx(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NONOTIFY,position.x,position.y,window_,nullptr);
+                menuOpen_=false;
+                DestroyMenu(menu);
+                if(!window_||!IsWindow(window_))return;
+                if(command==1)OpenNoteAt(cell.date);
+                else if(command==2){RefreshTodos();OpenTodo();}
+                return;
+            }
+        }
+    }
+    MenuGraphics graphics;if(!graphics.valid)return;
     menuOpen_=true;const auto alive=alive_;const auto owner=window_;
     const auto selection=preferences_.MaterialChoice();
     const auto command=LumeWidgetMenu::ShowActions(owner,position,false,false,false,false,

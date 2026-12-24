@@ -764,8 +764,16 @@ struct DesktopApplication::State {
         if(id.empty())return;
         lume::platform::windows::diag::Log("notes", "worklog-open "+day+" id="+id);
         const auto json=std::string("{\"version\":1,\"type\":\"worklog-open\",\"date\":\"")+day+"\",\"id\":\""+id+"\"}";
-        window.Present();
-        Post(std::wstring(json.begin(),json.end()));
+        pendingWorkLog.assign(json.begin(),json.end());
+        if(visible&&ready&&window.Handle()){
+            // Manager page is already running: bring it forward and hand it the date.
+            window.Present();
+            Post(pendingWorkLog);
+            pendingWorkLog.clear();
+        } else {
+            // The manager window was closed: reopen it; the date is sent once the page reports ready.
+            Open(ManagerPage::Home);
+        }
         Wake();
     }
     std::optional<std::vector<std::wstring>> NotesReply(std::wstring_view message) {
@@ -1353,7 +1361,7 @@ struct DesktopApplication::State {
         if(exiting)return;
         exiting=true;materialPermission.Cancel();updateNotifications.Shutdown();applicationSettings.SetUpdateObserver({});reminders.Shutdown();calendar.ForEach([](CalendarSession& session){session.CancelEditor();});
         // WM_QUIT also unwinds a native editor, which reposts it to the page loop.
-        if(window.Handle())window.RequestClose();else {awaitingQuit=true;PostQuitMessage(0);}
+        if(window.Handle())window.RequestExit();else {awaitingQuit=true;PostQuitMessage(0);}
         Wake();
     }
     void Tray(TrayAction action){
@@ -1373,6 +1381,7 @@ struct DesktopApplication::State {
         if(command==ui::PageCommand::Ready){
             ready=true;dynamicIsland.SetToolsVisible(visible&&!exiting);PostCurrentState();
             if(!exiting)Navigate();
+            if(!exiting&&!pendingWorkLog.empty()){Post(pendingWorkLog);pendingWorkLog.clear();}
             if(!exiting)updateNotifications.RetryPresentation();
             return;
         }
@@ -1466,6 +1475,7 @@ struct DesktopApplication::State {
                 opening=false;visible=true;ready=false;dock.Refresh();
                 window.SetInterfaceScale(applicationSettings.Preferences().interfaceScale);
                 result=window.Run(instance,[this](ui::PageCommand command){Dispatch(command);return std::wstring{};},options.verification,options.readyScript);
+                pendingWorkLog.clear();
                 if(BuiltInMusicEnabled()) {
                     ui::MusicPageCommand closeMusic;
                     closeMusic.action=ui::MusicAction::Close;
@@ -1583,6 +1593,8 @@ struct DesktopApplication::State {
     BalancedGamePolicy gamePolicy;
     bool desiredGameIdle=false,appliedGameIdle=false,managerCovered=false;
     bool visible=false,ready=false,opening=false,exiting=false,ran=false,awaitingQuit=false,remindersStarted=false;
+    // Work-log date requested before the manager page finished loading.
+    std::wstring pendingWorkLog;
     bool islandWeatherConsumer=false,calendarWeatherConsumer=false;
     std::map<std::string,std::string> tracedStates;
     DiagnosticJobSession diagnosticJobs;

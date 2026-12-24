@@ -195,7 +195,7 @@ std::shared_ptr<UiIntegrityTask> StartIntegrityTask(const std::filesystem::path&
 struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
     HWND hwnd = nullptr;
     HMODULE loader = nullptr;
-    bool closing = false, ready = false, fullscreen = false, verification = false, ending = false;
+    bool closing = false, ready = false, fullscreen = false, verification = false, ending = false, exitRequested = false;
     int result = 0;
     RECT windowed{};
     RECT windowedWorkArea{};
@@ -983,7 +983,19 @@ LRESULT CALLBACK WebViewPageWindow::WindowProc(HWND hwnd, UINT message, WPARAM w
         buffer.Present(state->fullscreen?0.f:static_cast<float>(34*zoom*dpi));
         EndPaint(hwnd, &paint); return 0;
     }
-    case WM_CLOSE: DestroyWindow(hwnd); return 0;
+    case WM_CLOSE:
+        // Closing the manager window hides the page instead of tearing the
+        // WebView2 session down. On elevated Windows sessions a WebView2
+        // browser process cannot be started again later in the same app
+        // process, so a destroyed manager page could never reopen (dock
+        // settings, calendar work log, tray). Exit requests destroy it.
+        if (state->verification || state->exitRequested) DestroyWindow(hwnd);
+        else {
+            ShowWindow(hwnd, SW_HIDE);
+            state->Post(L"{\"version\":1,\"type\":\"visibility\",\"visible\":false}");
+            if (state->visibilityHandler) state->visibilityHandler(false);
+        }
+        return 0;
     case WM_DESTROY: state->Close(); if(!state->ending)PostQuitMessage(state->result); return 0;
     case WM_NCDESTROY: state->hwnd = nullptr; SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0); break;
     }
@@ -1107,13 +1119,20 @@ void WebViewPageWindow::SetGameCovered(bool covered) {
     state_->UpdateVisibility(IsIconic(state_->hwnd)!=FALSE);
 }
 void WebViewPageWindow::RequestClose() { if (state_ && state_->hwnd) PostMessageW(state_->hwnd, WM_CLOSE, 0, 0); }
+void WebViewPageWindow::RequestExit() {
+    if (!state_ || !state_->hwnd) return;
+    state_->exitRequested = true;
+    PostMessageW(state_->hwnd, WM_CLOSE, 0, 0);
+}
 HWND WebViewPageWindow::Handle() const { return state_?state_->hwnd:nullptr; }
 void WebViewPageWindow::Post(const std::wstring& message) { if (state_) state_->Post(message); }
 void WebViewPageWindow::Present() {
     if (!state_ || !state_->hwnd || (!state_->ready&&state_->error.empty())) return;
+    const bool wasVisible = IsWindowVisible(state_->hwnd) != FALSE;
     ShowWindow(state_->hwnd, IsIconic(state_->hwnd) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(state_->hwnd);
     desktop_level::ManagerSelected();
+    if (!wasVisible && state_->visibilityHandler) state_->visibilityHandler(true);
     state_->Post(L"{\"version\":1,\"type\":\"visibility\",\"visible\":true}");
 }
 }

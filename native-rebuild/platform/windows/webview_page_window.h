@@ -37,6 +37,8 @@ public:
     int Run(HINSTANCE instance, CommandHandler handler, bool verification = false,
         const std::wstring& verificationReadyScript = {},unsigned verificationRasterDpi = 0);
     void RequestClose();
+    // Ends the manager session and the page process: used when Lume exits.
+    void RequestExit();
     void SetGameCovered(bool covered);
     void Post(const std::wstring& message);
     void Present();
