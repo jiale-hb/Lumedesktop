@@ -9,6 +9,7 @@
 #include <wincodec.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <utility>
 namespace lume::platform::windows {
@@ -574,10 +575,24 @@ void DrawBoard(Canvas& c,const CalendarLayout& l,const calendar::CalendarModel& 
             const bool notedDay=noted(selected);
             c.Rounded(noteArea,8,D2D1::ColorF(0xffd166u,notedDay?.22f:.09f));
             c.Rounded({noteArea.x+12,noteArea.y+(noteH-8)/2,8,8},2,D2D1::ColorF(0xffd166u,notedDay?1.f:.72f));
-            Title(c,notedDay?L"工作记录 · 已记录，点击打开":L"工作记录 · 点击新建当天记录",
+            Title(c,notedDay?L"工作记录 · 点击编辑":L"工作记录 · 点击新建当天记录",
                 {noteArea.x+28,noteArea.y,std::max(0.0f,noteArea.width-38),noteH},12,
                 Color(prefs.TextColor(),notedDay?.95f:.72f),DWRITE_FONT_WEIGHT_SEMI_BOLD,false);
             listTop=noteArea.Bottom()+6;
+            // Show the record itself on the panel: up to two lines of the note body.
+            if(notedDay&&view.noteTexts){
+                char key[16]{};
+                std::snprintf(key,sizeof key,"%04d-%02d-%02d",selected.year,selected.month,selected.day);
+                const auto found=view.noteTexts->find(key);
+                if(found!=view.noteTexts->end()&&!found->second.empty()){
+                    const CalendarRect textRect{noteArea.x+10,listTop,std::max(0.0f,noteArea.width-20),36};
+                    const float needed=c.Paragraph(found->second,{textRect.x,textRect.y,textRect.width,0},12,Color(prefs.TextColor(),.82f),false);
+                    c.Clip(textRect);
+                    c.Paragraph(found->second,textRect,12,Color(prefs.TextColor(),.82f));
+                    c.Unclip();
+                    listTop+=std::min(needed,36.0f)+8;
+                }
+            }
         }
         if(list.empty())c.Text(usable?L"这一天没有安排。":L"日程暂不可用",{day.x,listTop+4,day.width,20},13,dim,DWRITE_FONT_WEIGHT_NORMAL,false);
         const float rowH=30;const CalendarRect area{day.x,listTop,day.width,std::max(0.0f,day.Bottom()-listTop)};

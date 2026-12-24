@@ -50,6 +50,11 @@ class NotesSession final {
     // In-page work log: returns the newest note id of that day, creating an empty
     // dated note when the day has none. Does not open the notes window.
     std::string PrepareDayNote(const std::string &day);
+    // Calendar work log: opens the small native editor for that day's note
+    // (creating the dated note when needed). No manager page or notes window.
+    bool EditDayNote(const std::string &day);
+    // One-line preview of that day's newest note body (UTF-8, empty when none).
+    std::string DayNotePreview(const std::string &day) const;
     HWND Handle() const;
     const notes::NotesState &Snapshot() const;
     void Shutdown();

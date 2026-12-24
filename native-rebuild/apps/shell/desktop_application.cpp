@@ -438,7 +438,8 @@ struct DesktopApplication::State {
                 // lazily from Restore(), after the constructor has completed.
                 session->BindNotes(platform::windows::CalendarNotesPort{
                     [this]{return notes.DatedDays();},
-                    [this](const std::string& day){if(!exiting)OpenWorkLog(day);}});
+                    [this](const std::string& day){if(!exiting)notes.EditDayNote(day);},
+                    [this](const std::string& day){return notes.DayNotePreview(day);}});
                 return session;},
             [](const CalendarSession& session){return session.Snapshot().enabled;}),
         todayTodo(instance,this->options.todayTodoPreferencesPath,
@@ -754,27 +755,6 @@ struct DesktopApplication::State {
             musicCommands.push_back(*musicCommand);
             Wake();
         }
-    }
-    // Calendar work-log entry: edit the day's note inside the manager page
-    // instead of opening the separate notes window, which needs a second
-    // WebView2 control that cannot start on elevated Windows sessions.
-    void OpenWorkLog(const std::string& day) {
-        if(exiting)return;
-        const auto id=notes.PrepareDayNote(day);
-        if(id.empty())return;
-        lume::platform::windows::diag::Log("notes", "worklog-open "+day+" id="+id);
-        const auto json=std::string("{\"version\":1,\"type\":\"worklog-open\",\"date\":\"")+day+"\",\"id\":\""+id+"\"}";
-        pendingWorkLog.assign(json.begin(),json.end());
-        if(visible&&ready&&window.Handle()){
-            // Manager page is already running: bring it forward and hand it the date.
-            window.Present();
-            Post(pendingWorkLog);
-            pendingWorkLog.clear();
-        } else {
-            // The manager window was closed: reopen it; the date is sent once the page reports ready.
-            Open(ManagerPage::Home);
-        }
-        Wake();
     }
     std::optional<std::vector<std::wstring>> NotesReply(std::wstring_view message) {
         if(!options.notesVisible)return {};
@@ -1381,7 +1361,6 @@ struct DesktopApplication::State {
         if(command==ui::PageCommand::Ready){
             ready=true;dynamicIsland.SetToolsVisible(visible&&!exiting);PostCurrentState();
             if(!exiting)Navigate();
-            if(!exiting&&!pendingWorkLog.empty()){Post(pendingWorkLog);pendingWorkLog.clear();}
             if(!exiting)updateNotifications.RetryPresentation();
             return;
         }
@@ -1475,7 +1454,6 @@ struct DesktopApplication::State {
                 opening=false;visible=true;ready=false;dock.Refresh();
                 window.SetInterfaceScale(applicationSettings.Preferences().interfaceScale);
                 result=window.Run(instance,[this](ui::PageCommand command){Dispatch(command);return std::wstring{};},options.verification,options.readyScript);
-                pendingWorkLog.clear();
                 if(BuiltInMusicEnabled()) {
                     ui::MusicPageCommand closeMusic;
                     closeMusic.action=ui::MusicAction::Close;
@@ -1593,8 +1571,6 @@ struct DesktopApplication::State {
     BalancedGamePolicy gamePolicy;
     bool desiredGameIdle=false,appliedGameIdle=false,managerCovered=false;
     bool visible=false,ready=false,opening=false,exiting=false,ran=false,awaitingQuit=false,remindersStarted=false;
-    // Work-log date requested before the manager page finished loading.
-    std::wstring pendingWorkLog;
     bool islandWeatherConsumer=false,calendarWeatherConsumer=false;
     std::map<std::string,std::string> tracedStates;
     DiagnosticJobSession diagnosticJobs;

@@ -103,7 +103,7 @@ target_link_libraries(lume-weather-session PUBLIC lume-weather-view lume-weather
 lume_enable_native_warnings(lume-weather-session)
 
 add_library(lume-notes-session STATIC apps/shell/notes_session.cpp platform/windows/notes/notes_widget_view.cpp
-  platform/windows/notes/notes_page_window.cpp)
+  platform/windows/notes/notes_page_window.cpp platform/windows/notes/worklog_window.cpp)
 target_include_directories(lume-notes-session SYSTEM PRIVATE "${LUME_WEBVIEW2_PACKAGE}/build/native/include")
 target_include_directories(lume-notes-session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lume-notes-session PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)

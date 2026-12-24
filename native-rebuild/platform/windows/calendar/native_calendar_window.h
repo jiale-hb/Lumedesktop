@@ -8,13 +8,17 @@
 #include "platform/windows/widget_ui/widget_canvas.h"
 #include <windows.h>
 #include <functional>
+#include <map>
 #include <memory>
+#include <string>
 namespace lume::platform::windows {
-// Dated notes ("work log" entries) for the calendar: days that own a note, and opening
-// (or creating) the note of a day, both keyed by "YYYY-MM-DD".
+// Dated notes ("work log" entries) for the calendar: days that own a note, a
+// one-line body preview per day and opening (or creating) a day's note, all
+// keyed by "YYYY-MM-DD".
 struct CalendarNotesPort {
     std::function<std::vector<std::string>()> days;
     std::function<void(const std::string&)> open;
+    std::function<std::string(const std::string&)> preview;
 };
 class NativeCalendarWindow final {
 public:
@@ -72,7 +76,7 @@ private:
     void ReadTodos();
     HINSTANCE instance_; HWND window_=nullptr;
     void OpenNoteAt(calendar::Date day);
-    CalendarNotesPort notesPort_; std::vector<calendar::Date> noteDays_;
+    CalendarNotesPort notesPort_; std::vector<calendar::Date> noteDays_; std::map<std::string,std::wstring> noteTexts_;
     std::function<void(calendar::Action)> handler_;std::function<void()> onOpenSettings_;
     std::function<calendar::Date()> todayProvider_;
     calendar::Preferences preferences_;calendar::CalendarModel model_;

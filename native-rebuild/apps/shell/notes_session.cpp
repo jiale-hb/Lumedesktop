@@ -3,9 +3,12 @@
 #include "platform/windows/diagnostics/runtime_log.h"
 #include "platform/windows/local_settings_file_store.h"
 #include "platform/windows/notes/notes_page_window.h"
+#include "platform/windows/notes/worklog_window.h"
 #include "platform/windows/widget_ui/LumeWidgetMenu.h"
 #include "vendor/nlohmann/json.hpp"
 #include <algorithm>
+#include <ctime>
+#include <cstdio>
 #include <set>
 #include <map>
 #include <utility>
@@ -30,6 +33,27 @@ std::string LocalDay() {
     GetLocalTime(&value);
     char text[16]{};
     std::snprintf(text, sizeof text, "%04d-%02d-%02d", value.wYear, value.wMonth, value.wDay);
+    return text;
+}
+std::wstring WideUtf8(const std::string &text) {
+    if (text.empty()) return {};
+    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (length <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(length), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), length);
+    return out;
+}
+// "2026年12月25日 周五" for the editor caption.
+std::wstring DayHeading(const std::string &day) {
+    int year = 0, month = 0, date = 0;
+    if (std::sscanf(day.c_str(), "%4d-%2d-%2d", &year, &month, &date) != 3) return {};
+    std::tm tm{};
+    tm.tm_year = year - 1900; tm.tm_mon = month - 1; tm.tm_mday = date; tm.tm_hour = 12; tm.tm_isdst = -1;
+    const std::time_t time = std::mktime(&tm);
+    static const wchar_t *names[] = {L"周日", L"周一", L"周二", L"周三", L"周四", L"周五", L"周六"};
+    const int weekday = time != static_cast<std::time_t>(-1) && tm.tm_wday >= 0 && tm.tm_wday < 7 ? tm.tm_wday : 0;
+    wchar_t text[64]{};
+    std::swprintf(text, 64, L"%d年%d月%d日 %s", year, month, date, names[weekday]);
     return text;
 }
 std::wstring Ascii(const std::string &json) { return {json.begin(), json.end()}; }
@@ -567,6 +591,7 @@ struct NotesSession::Impl {
         for (const auto &[id, entry] : desktops) if (entry->window.IsOpen()) return entry->window.Handle();
         return nullptr;
     }
+    bool workLogOpen() const { return workLog_.IsOpen(); }
     bool OpenWindow() {
         if (stopped || options.verification)
             return false;
@@ -609,6 +634,50 @@ struct NotesSession::Impl {
         lume::platform::windows::diag::Log("notes", "created dated note for " + day);
         return created;
     }
+    // Body preview of a day's newest note for the calendar panel.
+    std::string DayNotePreview(const std::string &day) const {
+        for (const auto &note : state.notes)
+            if (note.date == day) return notes::Preview(note.body, 180);
+        return {};
+    }
+    bool SaveWorkLogNote(const std::string &id, const std::string &title, const std::string &body) {
+        if (stopped) return false;
+        auto candidate = state;
+        auto found = std::find_if(candidate.notes.begin(), candidate.notes.end(),
+                                  [&](const auto &note) { return note.id == id; });
+        if (found == candidate.notes.end()) { error = "not-found"; return false; }
+        notes::Note next = *found;
+        next.title = title;
+        next.body = body;
+        if (!notes::ValidNote(next)) {
+            error = next.title.size() > notes::MaxTitleBytes ? "limit" : "invalid";
+            return false;
+        }
+        if (next.title != found->title || next.body != found->body) {
+            next.updatedAt = std::max(now(), found->updatedAt + 1);
+            *found = std::move(next);
+            if (!Commit(std::move(candidate))) return false;
+        }
+        Broadcast("worklog", notes::Find(state, id));
+        return true;
+    }
+    // Native small editor for the day's work log; independent of both WebView2 windows.
+    bool EditDayNote(const std::string &day) {
+        if (stopped || options.verification || day.empty() || !notes::ValidDate(day))
+            return false;
+        const auto id = PrepareDayNote(day);
+        if (id.empty()) return false;
+        const auto note = notes::Find(state, id);
+        if (!note) return false;
+        lume::platform::windows::diag::Log("notes", "worklog-edit " + day + " id=" + id);
+        if (workLog_.IsOpen()) workLog_.Close();
+        const std::wstring heading = L"工作记录 · " + DayHeading(day);
+        const bool opened = workLog_.Open(instance, heading, WideUtf8(note->title), WideUtf8(note->body),
+            [this, id](const std::string &title, const std::string &body) { return SaveWorkLogNote(id, title, body); });
+        if (!opened) { error = "runtime"; return false; }
+        Notify();
+        return true;
+    }
     // Open the newest note of a day, creating an empty dated note when the day has none.
     bool OpenNoteForDay(const std::string &day) {
         if (stopped || options.verification || day.empty() || !notes::ValidDate(day))
@@ -629,6 +698,7 @@ struct NotesSession::Impl {
         if (stopped)
             return;
         stopped = true;
+        workLog_.Close();
         page.Close();
         for (auto &[id, entry] : desktops) entry->window.Close();
     }
@@ -656,6 +726,7 @@ struct NotesSession::Impl {
     unsigned counter = 0;
     bool stopped = false, applying = false, restored = false, restoreOk = false;
     NotesPageWindow page;
+    WorkLogWindow workLog_;
 };
 
 NotesSession::NotesSession(HINSTANCE instance, NotesSessionOptions options)
@@ -675,11 +746,13 @@ std::optional<std::vector<std::wstring>> NotesSession::HandleMessage(const std::
     }
     return replies;
 }
-bool NotesSession::Active() const { return impl_->Running() || impl_->page.IsOpen(); }
+bool NotesSession::Active() const { return impl_->Running() || impl_->page.IsOpen() || impl_->workLogOpen(); }
 bool NotesSession::OpenWindow() { return impl_->OpenWindow(); }
 std::vector<std::string> NotesSession::DatedDays() const { return impl_->DatedDays(); }
 bool NotesSession::OpenNoteForDay(const std::string &day) { return impl_->OpenNoteForDay(day); }
 std::string NotesSession::PrepareDayNote(const std::string &day) { return impl_->PrepareDayNote(day); }
+bool NotesSession::EditDayNote(const std::string &day) { return impl_->EditDayNote(day); }
+std::string NotesSession::DayNotePreview(const std::string &day) const { return impl_->DayNotePreview(day); }
 std::wstring NotesSession::State() const { return impl_->State(); }
 bool NotesSession::Running() const { return impl_->Running(); }
 HWND NotesSession::Handle() const { return impl_->Handle(); }

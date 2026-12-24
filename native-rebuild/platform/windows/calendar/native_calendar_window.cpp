@@ -99,14 +99,23 @@ void NativeCalendarWindow::BindNotes(CalendarNotesPort port){
     notesPort_=std::move(port);
 }
 void NativeCalendarWindow::RefreshNotes(){
-    noteDays_.clear();
+    noteDays_.clear();noteTexts_.clear();
     if(notesPort_.days)for(const auto& value:notesPort_.days()){
         int year=0,month=0,day=0;
         if(std::sscanf(value.c_str(),"%d-%d-%d",&year,&month,&day)!=3)continue;
         const auto date=calendar::Date{year,month,day};
         if(calendar::IsValidDate(date))noteDays_.push_back(date);
+        if(notesPort_.preview){
+            const auto body=notesPort_.preview(value);
+            if(!body.empty()){
+                const int length=MultiByteToWideChar(CP_UTF8,0,body.data(),static_cast<int>(body.size()),nullptr,0);
+                if(length>0){std::wstring wide(static_cast<std::size_t>(length),L'\0');
+                    MultiByteToWideChar(CP_UTF8,0,body.data(),static_cast<int>(body.size()),wide.data(),length);
+                    noteTexts_[value]=std::move(wide);}
+            }
+        }
     }
-    view_.noteDays=&noteDays_;
+    view_.noteDays=&noteDays_;view_.noteTexts=&noteTexts_;
     if(window_)Paint();
     lume::platform::windows::diag::Log("calendar-notes", "days=" + std::to_string(noteDays_.size()));
 }

@@ -4,7 +4,9 @@
 #include "core/calendar/calendar_settings.h"
 #include "platform/windows/calendar/calendar_todo_view.h"
 #include <cstdint>
+#include <map>
 #include <memory>
+#include <string>
 #include <vector>
 namespace lume::platform::windows {
 struct CalendarBitmap { unsigned width=0,height=0; std::vector<std::uint32_t> pixels; };
@@ -35,6 +37,8 @@ struct CalendarRenderState {
     const todo::ILocalTimePort* time=nullptr;
     // Dated notes ("work log" days); a cell on one of these days shows an amber marker.
     const std::vector<calendar::Date>* noteDays=nullptr;
+    // Body preview of the day's newest note, keyed by "YYYY-MM-DD".
+    const std::map<std::string,std::wstring>* noteTexts=nullptr;
     todo::Millis now=0;
     std::wstring todoStatus;
 };
