@@ -372,7 +372,10 @@ struct NativeWidgetWindow::State {
                 const bool over=s->CloseAt(static_cast<float>(GET_X_LPARAM(l))*96/s->dpi,static_cast<float>(GET_Y_LPARAM(l))*96/s->dpi);
                 if(!s->hover){TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);}
                 const bool changed=!s->hover||s->closeHover!=over;s->hover=true;s->closeHover=over;
-                if(changed)s->Paint();else s->UpdateMaterial();return 0;}
+                // Liquid glass contact changes only matter for hover highlights;
+                // a shelf (organizer) draws its own hover tiles and keeps the
+                // material contact steady, so moving the mouse costs no frame.
+                if(changed)s->Paint();else if(!s->ports.shelf)s->UpdateMaterial();return 0;}
             case WM_MOUSELEAVE:s->hover=false;s->closeHover=false;s->Paint();return 0;
             case WM_LBUTTONDOWN:{
                 const float x=static_cast<float>(GET_X_LPARAM(l))*96/s->dpi,y=static_cast<float>(GET_Y_LPARAM(l))*96/s->dpi;
@@ -401,7 +404,9 @@ struct NativeWidgetWindow::State {
                 if(!s->stopping&&s->ports.event)s->ports.event(hwnd,message,w,l);
                 return 0;
             case WM_MOVE:
-                if(s->prefs.acrylic&&!s->stopping&&!s->configuring)s->Paint();
+                // A shelf (the organizer) keeps its liquid-glass backdrop; moving it
+                // only repositions the layered window, so no frame is redrawn here.
+                if(s->prefs.acrylic&&!s->ports.shelf&&!s->stopping&&!s->configuring)s->Paint();
                 if(!s->stopping&&s->ports.event)s->ports.event(hwnd,message,w,l);
                 return 0;
             case WM_ENTERSIZEMOVE:

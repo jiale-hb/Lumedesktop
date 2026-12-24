@@ -397,8 +397,10 @@ struct OrganizerSession::Impl {
                 const auto last=targets.back().bounds;
                 if(point.y>=last.y+last.height||(point.y>=last.y&&point.x>=last.x+last.width))slot=targets.size();
             }
+            const auto beforeOrder=interaction.Preview();
             interaction.MoveBefore(slot<targets.size()?
                 std::optional<std::string>(Collection()->items[targets[slot].index].id):std::nullopt);
+            previewOrderChanged=beforeOrder!=interaction.Preview();
             view.order.clear();const auto* c=Collection();
             for(const auto& item:interaction.Preview()){
                 const auto found=std::find_if(c->items.begin(),c->items.end(),[&](const auto& value){return value.id==item;});
@@ -1453,7 +1455,7 @@ struct OrganizerSession::Impl {
                     PreviewDrag(*pointer);hover.reset();window.Paint();return 0;
                 }
                 const auto next=ItemHit(hit)?std::optional<std::size_t>(hit.index):std::nullopt;
-                hover=next;window.Paint();
+                if(next!=hover){hover=next;window.Paint();}
                 return {};
             }
             if(message==WM_CAPTURECHANGED){
@@ -1617,6 +1619,7 @@ struct OrganizerSession::Impl {
         bool editorPaintPending=false,editorPainting=false,editorCaretVisible=true;
         OrganizerIconCache icons{OrganizerIconCache::Loader{},true,MaxOrganizerViewportIconPaths};
         bool missingIcons=false,iconRetryArmed=false;unsigned iconRetryChecks=0;
+        bool previewOrderChanged=false;
         std::atomic_bool iconUpdatePosted{false};NativeWidgetWindow window;
     };
     Impl(HINSTANCE instance,std::string path,Notify notify,std::function<void()> settings,settings::IFileStore* files,OpenTarget open,DragTargets drag,bool automaticDesktop,std::vector<std::wstring> desktopRoots,ShellContextMenu shellContextMenu):
