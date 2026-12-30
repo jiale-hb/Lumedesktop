@@ -19,7 +19,7 @@ namespace lume::platform::windows {
 namespace {
 constexpr wchar_t kClass[]=L"LumeNativeDesktopCalendar";
 constexpr UINT_PTR kMidnightTimer=1,kHighlightTimer=2,kRemoteHighlightTimer=3,kAgendaTimer=4;
-// Redraws the theme that shows how much of today is left.
+// Redraws the themes that show how much of today is left (Remaining and Progress).
 constexpr UINT_PTR kRemainingTimer=5;
 constexpr UINT kInitialBounds=WM_APP+0x581,kDpiRefresh=WM_APP+0x582;
 calendar::Date Today() {SYSTEMTIME t{};GetLocalTime(&t);return {t.wYear,t.wMonth,t.wDay};}
@@ -337,6 +337,7 @@ void NativeCalendarWindow::ShowMenu(POINT position) {
     case 16:Dispatch({calendar::ActionType::SelectTheme,3});return;
     case LumeWidgetMenu::CalendarSquareCommand:case LumeWidgetMenu::CalendarSquareCommand+1:
     case LumeWidgetMenu::CalendarSquareCommand+2:case LumeWidgetMenu::CalendarSquareCommand+3:
+    case LumeWidgetMenu::CalendarSquareCommand+4:
         Dispatch({calendar::ActionType::SelectTheme,static_cast<int>(calendar::Theme::Tile)+static_cast<int>(command-LumeWidgetMenu::CalendarSquareCommand)});return;
     case 20:Dispatch({calendar::ActionType::Material,2});return;
     case LumeWidgetMenu::AcrylicCommand:Dispatch({calendar::ActionType::Material,static_cast<int>(calendar::Material::Acrylic)});return;
@@ -506,7 +507,7 @@ LRESULT CALLBACK NativeCalendarWindow::WindowProc(HWND w,UINT message,WPARAM wp,
     case kOpenTodo:self->OpenRequestedTodo();return 0;
     case WM_TIMER:
         if(wp==kMidnightTimer){KillTimer(w,kMidnightTimer);self->RefreshToday();}
-        if(wp==kRemainingTimer&&self->preferences_.theme==calendar::Theme::Remaining&&IsWindowVisible(w))self->Paint();
+        if(wp==kRemainingTimer&&(self->preferences_.theme==calendar::Theme::Remaining||self->preferences_.theme==calendar::Theme::Progress)&&IsWindowVisible(w))self->Paint();
         if(wp==kHighlightTimer){KillTimer(w,kHighlightTimer);self->view_.alignedEdges=0;self->ClearSnap();self->Paint();}
         if(wp==kRemoteHighlightTimer){KillTimer(w,kRemoteHighlightTimer);self->remoteEdges_=0;self->remoteSource_=nullptr;self->Paint();}
         if(wp==kAgendaTimer){if(self->SchedulesShown()&&IsWindowVisible(w)){if(self->RefreshTodoClock())self->Paint();}else KillTimer(w,kAgendaTimer);}return 0;

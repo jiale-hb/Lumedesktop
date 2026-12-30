@@ -166,7 +166,7 @@ void LegacySquareMinimumMigrates() {
         "only the positioned legacy minimum square migrates to the new rectangle");
     Expect(files.files.at("p") == text && !files.Exists("p.bak"),"legacy load is read-only");
     Expect(store.Save("p",loaded.value) && files.files.at("p.bak") == text &&
-        files.files.at("p").find("\"version\":6") != std::string::npos &&
+        files.files.at("p").find("\"version\":7") != std::string::npos &&
         store.Load("p").value.appearances[3].textColor.rgb == 0xaabbcc,
         "explicit legacy save writes v4 and retains exact backup bytes");
 }

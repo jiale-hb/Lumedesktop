@@ -177,7 +177,7 @@ enum class PageCommand {
     CalendarInstanceFirst, CalendarInstanceLast = CalendarInstanceFirst + 15,
     ClockInstanceFirst, ClockInstanceLast = ClockInstanceFirst + 15,
     SpectrumInstanceFirst, SpectrumInstanceLast = SpectrumInstanceFirst + 15,
-    PerformanceStyle3, CalendarTile, CalendarGrid, CalendarCountdown, CalendarRemaining, ClockCityCard,
+    PerformanceStyle3, CalendarTile, CalendarGrid, CalendarCountdown, CalendarRemaining, CalendarProgress, ClockCityCard,
     // Organizer selection follows the collection model's capacity.
     OrganizerInstanceFirst, OrganizerInstanceLast = OrganizerInstanceFirst + 63,
     OrganizerCollectNewOn, OrganizerCollectNewOff,

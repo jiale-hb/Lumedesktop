@@ -67,7 +67,7 @@ public:
 	struct PanelEntry { std::wstring label; PanelIcon icon = PanelIcon::None; };
 	static UINT ShowPanel(HWND owner, POINT position, const std::vector<PanelEntry>& actions, const wchar_t* styleTitle,
 		const std::vector<std::wstring>& styles, int style, bool frosted, bool locked, const wchar_t* createLabel = nullptr, bool none = false, bool acrylicAvailable = false, bool acrylic = false);
-	// 日历样式五..八 (the square styles): CalendarSquareCommand + 0..3.
+	// 日历方形样式五..八与日期进度: CalendarSquareCommand + 0..4.
 	static constexpr UINT CalendarSquareCommand = 1470;
 	static UINT ShowPerformance(HWND owner, POINT position, int style, bool frosted, bool locked, const wchar_t* createLabel = nullptr, bool none = false, bool acrylicAvailable = false, bool acrylic = false);
 	static UINT ShowSpectrum(HWND owner, POINT position, int style, int scalePercent, bool locked, int x, int y, const wchar_t* createLabel = nullptr);

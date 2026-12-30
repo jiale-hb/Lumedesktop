@@ -25,8 +25,8 @@ void RoundTripAndKeyOrder() {
     p.profiles[2] = {90,120,560,300,true}; p.profiles[3] = {30,40,320,320,true};
     std::string encoded;
     Expect(codec.Encode(p,encoded), "valid preferences encode");
-    Expect(encoded.find("\"version\":6") != std::string::npos && encoded.find("schemaVersion") == std::string::npos,
-        "calendar owns independent version 6 format");
+    Expect(encoded.find("\"version\":7") != std::string::npos && encoded.find("schemaVersion") == std::string::npos,
+        "calendar owns independent version 7 format");
     {
         Preferences original;
         original.profiles[0] = {1,2,820,500,true};
@@ -35,11 +35,11 @@ void RoundTripAndKeyOrder() {
         original.appearances[2].material = Material::FrostedGlass;
         std::string current; Expect(codec.Encode(original,current), "old sizes encode");
         Preferences upgraded, kept;
-        Expect(codec.Decode(Replace(current,"\"version\":6","\"version\":3"),upgraded) &&
+        Expect(codec.Decode(Replace(current,"\"version\":7","\"version\":3"),upgraded) &&
             upgraded.profiles[0].width == 320 && upgraded.profiles[0].height == 152 &&
             upgraded.profiles[0].x == 1 && upgraded.profiles[1].width == 640 && upgraded.profiles[3].width == 820,
             "version 3 calendars retain their 1.1.5 display geometry");
-        Expect(codec.Decode(Replace(current,"\"version\":6","\"version\":4"),upgraded) &&
+        Expect(codec.Decode(Replace(current,"\"version\":7","\"version\":4"),upgraded) &&
             upgraded.profiles[2].width == 320 && upgraded.profiles[2].height == 152 &&
             upgraded.profiles[2].x == 5 && upgraded.appearances[2].material == Material::FrostedGlass,
             "version 4 calendars retain their 1.1.5 display geometry and material");
@@ -106,9 +106,9 @@ void LegacyMigration() {
             decoded.PanelColor().rgb == 0x010203, "the three other styles inherit the legacy shared colors");
     }
     std::string migrated;
-    Expect(codec.Encode(decoded,migrated) && migrated.find("\"version\":6") != std::string::npos &&
+    Expect(codec.Encode(decoded,migrated) && migrated.find("\"version\":7") != std::string::npos &&
         codec.Decode(migrated,decoded) && decoded.theme == Theme::Todo && decoded.PanelColor().rgb == 0x010203,
-        "legacy migration is written and read in version 6");
+        "legacy migration is written and read in version 7");
     Expect(codec.Decode(ordered + std::string(8192-ordered.size(),' '),decoded), "exactly 8192 bytes accepted");
 }
 void StrictRejectionAndPreservedOutput() {
@@ -120,10 +120,10 @@ void StrictRejectionAndPreservedOutput() {
     std::vector<std::string> invalid = {
         valid.substr(0,valid.size()-1), valid + "x", "x" + valid, valid + ",", "{}", "[]",
         valid + std::string(8193-valid.size(),' '),
-        Replace(valid,"\"version\":6","\"version\":7"),
-        Replace(valid,"\"version\":6","\"schemaVersion\":1"),
-        Replace(valid,"\"version\":6","\"version\":6,\"version\":6"),
-        Replace(valid,"\"version\":6,",""),
+        Replace(valid,"\"version\":7","\"version\":8"),
+        Replace(valid,"\"version\":7","\"schemaVersion\":1"),
+        Replace(valid,"\"version\":7","\"version\":7,\"version\":7"),
+        Replace(valid,"\"version\":7,",""),
         Replace(valid,"\"enabled\":false","\"enabled\":\"false\""),
         Replace(valid,"\"enabled\":false,",""),
         Replace(valid,"\"theme\":\"spacious\"","\"theme\":\"other\""),
@@ -155,7 +155,7 @@ void StrictRejectionAndPreservedOutput() {
         Replace(valid,"\"split\":","\"spacious\":"),
         Replace(valid,"\"split\":","\"other\":"),
         Replace(valid,"\"profiles\":{","\"profiles\":{\"other\":{},"),
-        Replace(valid,"\"version\":6","\"version\":6,\"extra\":0"),
+        Replace(valid,"\"version\":7","\"version\":7,\"extra\":0"),
         Replace(valid,"#ffffff","#fff"),
         Replace(valid,"#ffffff","#ffffffzz"),
         Replace(valid,"#ffffff","#ffff\\u0066f")

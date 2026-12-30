@@ -286,6 +286,7 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
         {L"v1|calendar|theme|grid", PageCommand::CalendarGrid},
         {L"v1|calendar|theme|countdown", PageCommand::CalendarCountdown},
         {L"v1|calendar|theme|remaining", PageCommand::CalendarRemaining},
+        {L"v1|calendar|theme|progress", PageCommand::CalendarProgress},
         {L"v1|calendar|material|liquid-glass", PageCommand::CalendarLiquidGlass},
         {L"v1|calendar|material|frosted-glass", PageCommand::CalendarFrostedGlass},
         {L"v1|calendar|material|acrylic", PageCommand::CalendarAcrylic},

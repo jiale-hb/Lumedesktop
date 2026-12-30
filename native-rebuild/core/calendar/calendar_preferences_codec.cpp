@@ -7,7 +7,7 @@ namespace lume::calendar {
 namespace {
 using settings::Reader;
 constexpr std::array kProfileThemes{Theme::Spacious, Theme::Split, Theme::Island, Theme::Todo,
-    Theme::Tile, Theme::Grid, Theme::Countdown, Theme::Remaining};
+    Theme::Tile, Theme::Grid, Theme::Countdown, Theme::Remaining, Theme::Progress};
 // Profiles a file had before version 6, which added the square themes.
 constexpr std::size_t kProfilesBeforeSquares = 4;
 constexpr unsigned kGeometryFields = 31;
@@ -79,7 +79,7 @@ bool CalendarPreferencesCodec::Decode(const std::string& text, Preferences& out)
         unsigned flag = 0;
         if (key == "version") {
             flag = 1;
-            if (!reader.Integer(schemaVersion) || schemaVersion < 1 || schemaVersion > 6) return false;
+            if (!reader.Integer(schemaVersion) || schemaVersion < 1 || schemaVersion > 7) return false;
         } else if (key == "enabled") {
             flag = 2;
             if (!reader.Boolean(parsed.enabled)) return false;
@@ -133,9 +133,11 @@ bool CalendarPreferencesCodec::Decode(const std::string& text, Preferences& out)
     if (schemaVersion >= 3) {
         if (seen & kLegacyAppearanceFields) return false;
         // A file from before the square themes has no profile for them and
-        // they take their defaults.
+        // they take their defaults. Version 7 added the date-progress square;
+        // a version 6 file lacks its profile and keeps the default size.
         for (std::size_t i = 0; i < profileFields.size(); ++i) {
-            const bool optional = schemaVersion < 6 && i >= kProfilesBeforeSquares;
+            const bool optional = (schemaVersion < 6 && i >= kProfilesBeforeSquares) ||
+                (schemaVersion < 7 && i == static_cast<std::size_t>(ThemeProfileIndex(Theme::Progress)));
             if (profileFields[i] != kProfileFields && !(optional && profileFields[i] == 0)) return false;
         }
     } else {
@@ -165,7 +167,7 @@ bool CalendarPreferencesCodec::Decode(const std::string& text, Preferences& out)
         parsed.profiles[island].width = previousCompactWidth;
         parsed.profiles[island].height = previousCompactHeight;
     }
-    for (std::size_t i = kProfilesBeforeSquares; i < profileFields.size(); ++i) {
+    for (std::size_t i = kProfilesBeforeSquares; i < static_cast<std::size_t>(ThemeProfileIndex(Theme::Progress)); ++i) {
         if (profileFields[i] != 0) continue;
         parsed.profiles[i].width = previousSquareSize;
         parsed.profiles[i].height = previousSquareSize;
@@ -202,7 +204,7 @@ bool CalendarPreferencesCodec::Decode(const std::string& text, Preferences& out)
 }
 bool CalendarPreferencesCodec::Encode(const Preferences& value, std::string& out) const {
     if (!ValidPreferences(value)) return false;
-    std::string text = "{\"version\":6,\"enabled\":";
+    std::string text = "{\"version\":7,\"enabled\":";
     text += value.enabled ? "true" : "false";
     text += ",\"theme\":\"" + std::string(ThemeName(value.theme)) + "\",\"locked\":";
     text += value.locked ? "true" : "false";

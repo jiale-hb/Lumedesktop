@@ -3,6 +3,7 @@
 #include "platform/windows/widget_ui/widget_corner.h"
 #include "platform/windows/calendar/calendar_css_shadow.h"
 #include "core/calendar/lunar_calendar.h"
+#include "core/calendar/time_progress.h"
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -841,6 +842,33 @@ void DrawSquareCalendar(Canvas& c,float w,float h,const calendar::CalendarModel&
         c.Rounded(bar,bar.height/2,text,1.3f*k);
         const float inset=2.2f*k,fill=(bar.width-2*inset)*std::clamp(left,0.f,1.f);
         if(fill>bar.height-2*inset)c.Rounded({bar.x+inset,bar.y+inset,fill,bar.height-2*inset},(bar.height-2*inset)/2,text);
+        break;}
+    case calendar::Theme::Progress:{
+        SYSTEMTIME now{};GetLocalTime(&now);
+        const auto progress=calendar::TimeProgress(today,now.wHour*3600+now.wMinute*60+now.wSecond);
+        c.Text(day,at(13,6,125,54),49*k,text,bold,false);
+        auto label=TodoWide(std::string(details.lunarDate));
+        if(label.empty())label=std::to_wstring(today.month)+L"月"+std::to_wstring(today.day)+L"日";
+        label+=L"  周"+std::wstring(kDays[weekday]);
+        c.Text(label,at(14,60,126,17),10.5f*k,accent,semi,false,true);
+        c.Line(ox+14*k,oy+84*k,ox+138*k,oy+84*k,Color(prefs.TextColor(),.17f),.7f*k);
+        constexpr const wchar_t* labels[]{L"今日剩余",L"本月剩余",L"今年剩余"};
+        for(int i=0;i<3;++i){
+            const float x=ox+(34+i*42)*k,y=oy+111*k,r=15*k;
+            c.Ellipse({x-r,y-r,2*r,2*r},Color(prefs.HighlightColor(),.2f),5*k);
+            const double left=std::clamp(1-progress[i],0.,1.);
+            const int segments=std::max(1,static_cast<int>(std::ceil(left*90)));
+            for(int n=0;n<segments;++n){
+                const double a=6.283185307179586*left*n/segments,b=6.283185307179586*left*(n+1)/segments;
+                c.Line(x+static_cast<float>(std::sin(a))*r,y-static_cast<float>(std::cos(a))*r,
+                    x+static_cast<float>(std::sin(b))*r,y-static_cast<float>(std::cos(b))*r,accent,5*k);
+            }
+            c.Ellipse({x-2.5f*k,y-r-2.5f*k,5*k,5*k},accent);
+            const double end=6.283185307179586*left;
+            c.Ellipse({x+static_cast<float>(std::sin(end))*r-2.5f*k,y-static_cast<float>(std::cos(end))*r-2.5f*k,5*k,5*k},accent);
+            c.Text(std::to_wstring(static_cast<int>(std::floor(left*100)))+L"%",{x-14*k,y-9*k,28*k,18*k},8*k,accent,bold);
+            c.Text(labels[i],at(13+i*42.f,134,42,13),8.2f*k,dim);
+        }
         break;}
     default:break;
     }

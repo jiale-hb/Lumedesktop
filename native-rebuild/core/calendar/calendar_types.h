@@ -8,12 +8,14 @@ namespace lume::calendar {
 // The last four are 190x190 squares by default that show today and are not browsed;
 // their 152x152 minimum remains available for manual shrinking:
 // Tile (weekday, month and a large day), Grid (the month), Countdown (large
-// day and the days left until the Spring Festival) and Remaining (large day
-// and how much of today is left).
-enum class Theme { Spacious, Split, Todo, Island, Tile, Grid, Countdown, Remaining };
-inline constexpr std::size_t kThemeCount = 8;
+// day and the days left until the Spring Festival), Remaining (large day
+// and how much of today is left) and Progress (large day and three rings
+// showing how much of today, this month and this year is left).
+enum class Theme { Spacious, Split, Todo, Island, Tile, Grid, Countdown, Remaining, Progress };
+inline constexpr std::size_t kThemeCount = 9;
 constexpr bool IsSquare(Theme theme) noexcept {
-    return theme == Theme::Tile || theme == Theme::Grid || theme == Theme::Countdown || theme == Theme::Remaining;
+    return theme == Theme::Tile || theme == Theme::Grid || theme == Theme::Countdown || theme == Theme::Remaining ||
+        theme == Theme::Progress;
 }
 constexpr int ThemeProfileIndex(Theme theme) noexcept {
     switch (theme) {
@@ -25,13 +27,14 @@ constexpr int ThemeProfileIndex(Theme theme) noexcept {
     case Theme::Grid: return 5;
     case Theme::Countdown: return 6;
     case Theme::Remaining: return 7;
+    case Theme::Progress: return 8;
     }
     return -1;
 }
 // The theme stored at a profile index.
 constexpr Theme ProfileTheme(std::size_t index) noexcept {
     constexpr Theme themes[kThemeCount]{Theme::Spacious, Theme::Split, Theme::Island, Theme::Todo,
-        Theme::Tile, Theme::Grid, Theme::Countdown, Theme::Remaining};
+        Theme::Tile, Theme::Grid, Theme::Countdown, Theme::Remaining, Theme::Progress};
     return themes[index < kThemeCount ? index : 0];
 }
 // Views of the todo theme: everything, one day, one week, one month.
@@ -64,6 +67,7 @@ constexpr std::string_view ThemeName(Theme theme) noexcept {
     case Theme::Grid: return "grid";
     case Theme::Countdown: return "countdown";
     case Theme::Remaining: return "remaining";
+    case Theme::Progress: return "progress";
     }
     return {};
 }
@@ -77,6 +81,7 @@ constexpr std::optional<Theme> ParseTheme(std::string_view name) noexcept {
     if (name == "grid") return Theme::Grid;
     if (name == "countdown") return Theme::Countdown;
     if (name == "remaining") return Theme::Remaining;
+    if (name == "progress") return Theme::Progress;
     return std::nullopt;
 }
 
@@ -85,7 +90,7 @@ constexpr int WeekStartsOn(Theme theme) noexcept {
     switch (theme) {
     case Theme::Spacious: case Theme::Island: return 1;
     case Theme::Split: case Theme::Todo: return 0;
-    case Theme::Tile: case Theme::Grid: case Theme::Countdown: case Theme::Remaining: return 0;
+    case Theme::Tile: case Theme::Grid: case Theme::Countdown: case Theme::Remaining: case Theme::Progress: return 0;
     }
     return -1;
 }
