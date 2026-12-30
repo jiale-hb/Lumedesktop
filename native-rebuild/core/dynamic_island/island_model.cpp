@@ -9,8 +9,15 @@ void Model::Update(Media media) {
     if (!media.available || media.id.empty() || media.id.size()>1024 || !media.session) media = {};
     if (!std::isfinite(media.duration) || media.duration < 0) media.duration = 0;
     media.duration = std::min(media.duration,604800.0);
+    if (media.percentage) {
+        media.playbackRate = 0;
+        media.lyrics.reset();
+        if (media.duration != 100 || !std::isfinite(media.position) || media.position < 0 || media.position > 100)
+            media.positionKnown = false;
+        if (!media.positionKnown) media.canSeek = false;
+    }
     if (!std::isfinite(media.position)) media.position = 0;
-    const bool measured = media.positionKnown || (media.app.empty() && media.duration > 0);
+    const bool measured = media.positionKnown || (!media.percentage && media.app.empty() && media.duration > 0);
     media.position = std::clamp(media.position, 0.0, measured ? (media.duration > 0 ? media.duration : 604800.0) : 0.0);
     if (!measured) media.lyrics.reset();
     media.energy = std::isfinite(media.energy) ? std::clamp(media.energy, 0.0f, 1.0f) : 0.0f;

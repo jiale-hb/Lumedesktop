@@ -48,11 +48,10 @@ float rrSdf(float2 p, float2 halfSize, float radius) {
 }
 float islandDistance(float2 p,float2 size,float shoulder,float radius) {
   float bounds=max(max(-p.x,p.x-size.x),max(-p.y,p.y-size.y));
-  if(p.y<shoulder) {
-    if(p.x<shoulder)return max(bounds,shoulder-length(p-float2(0,shoulder)));
-    if(p.x>size.x-shoulder)return max(bounds,shoulder-length(p-float2(size.x,shoulder)));
-    return bounds;
-  }
+  // Continue the arc distance across its tangent so the central difference
+  // used for refraction and specular highlights stays continuous.
+  if(p.y<shoulder)
+    return max(bounds,shoulder-length(float2(min(p.x,size.x-p.x),p.y-shoulder)));
   if(p.y>size.y-radius) {
     if(p.x<shoulder+radius)return max(bounds,length(p-float2(shoulder+radius,size.y-radius))-radius);
     if(p.x>size.x-shoulder-radius)return max(bounds,length(p-float2(size.x-shoulder-radius,size.y-radius))-radius);

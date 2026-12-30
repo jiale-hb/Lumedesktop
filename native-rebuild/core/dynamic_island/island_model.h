@@ -29,6 +29,12 @@ struct Media {
     // An external player's position is measured, even if its total is unknown.
     // A missing timeline must never be replaced by a clock started by Lume.
     bool positionKnown = false;
+    // External controls are independent: a timeline can be read-only.
+    bool canSeek = false, canToggle = true, canPrevious = true, canNext = true;
+    double playbackRate = 1;
+    // A player can expose a percentage without any measured time. In this
+    // mode both position and seek targets use 0..100; duration is the scale.
+    bool percentage = false;
 };
 enum class Action { Toggle, Previous, Next, Focus, CancelFocus, Settings, Close, Tick, ExpansionChanged,
                     MaterialNone, MaterialLiquid, MaterialFrosted, Reset, WeatherSettings, PerformanceSettings, MaterialAcrylic };
