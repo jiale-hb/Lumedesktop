@@ -3,6 +3,7 @@
 #include <iptypes.h>
 #include "platform/windows/control_center/system_controls.h"
 #include "platform/windows/silent_privacy.h"
+#include "platform/windows/control_center/tray_chevron.h"
 #include "platform/windows/diagnostics/runtime_log.h"
 #include <dwmapi.h>
 #include <wlanapi.h>
@@ -51,9 +52,20 @@ std::vector<Radios::Radio> AllRadios() {
 bool Wireless(Radios::RadioKind kind) {
     return kind == Radios::RadioKind::WiFi || kind == Radios::RadioKind::Bluetooth || kind == Radios::RadioKind::MobileBroadband;
 }
+template <typename AsyncOperation>
+bool CompleteWithin(AsyncOperation& operation, std::chrono::seconds timeout) {
+    try {
+        if (operation.wait_for(timeout) == winrt::Windows::Foundation::AsyncStatus::Completed) return true;
+        if (operation.Status() == winrt::Windows::Foundation::AsyncStatus::Started) operation.Cancel();
+    } catch (...) {}
+    return false;
+}
 bool SetState(Radios::Radio& radio, bool on) {
     try {
-        return radio.SetStateAsync(on ? Radios::RadioState::On : Radios::RadioState::Off).get() == Radios::RadioAccessStatus::Allowed;
+        auto operation = radio.SetStateAsync(on ? Radios::RadioState::On : Radios::RadioState::Off);
+        // A stuck radio service must not freeze the control-center worker.
+        return CompleteWithin(operation, std::chrono::seconds(3)) &&
+               operation.GetResults() == Radios::RadioAccessStatus::Allowed;
     } catch (...) { return false; }
 }
 // Radios turned off by Lume's airplane mode, restored when it is switched off.
@@ -338,66 +350,100 @@ void ReadBrightness() {
 }
 
 // --- notification area -----------------------------------------------------
-HWND Win10Chevron() {
-    const HWND notify = FindWindowExW(FindWindowW(L"Shell_TrayWnd", nullptr), nullptr, L"TrayNotifyWnd", nullptr);
-    const HWND button = notify ? FindWindowExW(notify, nullptr, L"Button", nullptr) : nullptr;
-    // IsWindowVisible also tests the parent, which Lume may have hidden.
-    return button && (GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE) ? button : nullptr;
-}
-// Windows 11: the chevron is the leftmost SystemTray.NormalButton and, unlike
-// app icons, has no Image child. Language independent.
+struct ChevronText {
+    BSTR value = nullptr;
+    ~ChevronText() { SysFreeString(value); }
+    std::wstring_view View() const {
+        return value ? std::wstring_view(value, SysStringLen(value)) : std::wstring_view{};
+    }
+};
 com_ptr<IUIAutomationInvokePattern> Win11Chevron(HWND tray) {
-    // Explorer creates the overflow lazily. Its absence before the first click
-    // says nothing about whether the chevron exists.
+    const DWORD owner = TrayWindowProcess(tray);
+    if (!owner) return nullptr;
+    const auto deadline = GetTickCount64() + 700;
     com_ptr<IUIAutomation> automation;
     if (FAILED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(automation.put()))) &&
         FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(automation.put())))) return nullptr;
-    if (const auto limits=automation.try_as<IUIAutomation2>()) {
-        limits->put_ConnectionTimeout(500);
-        limits->put_TransactionTimeout(700);
+    if (const auto limits = automation.try_as<IUIAutomation2>()) {
+        limits->put_ConnectionTimeout(250);
+        limits->put_TransactionTimeout(350);
     }
-    // Hidden taskbars expose no descendants through their root UIA provider.
-    // Explorer's XAML child still exposes the chevron without revealing the bar.
-    const HWND bridge=FindWindowExW(tray,nullptr,L"Windows.UI.Composition.DesktopWindowContentBridge",nullptr);
-    VARIANT name;
-    VariantInit(&name);
-    name.vt = VT_BSTR;name.bstrVal = SysAllocString(L"SystemTray.NormalButton");
+    // On a hidden taskbar only the XAML bridge may expose the controls. The
+    // root can duplicate those peers, so consult it only if all bridges miss.
+    std::vector<HWND> hosts;
+    for (HWND bridge = nullptr; (bridge = FindWindowExW(tray, bridge,
+             L"Windows.UI.Composition.DesktopWindowContentBridge", nullptr));) {
+        if (hosts.size() >= 4 || GetTickCount64() >= deadline) return nullptr;
+        if (TrayWindowProcess(bridge) == owner) hosts.push_back(bridge);
+    }
+    hosts.push_back(tray);
+    VARIANT name{};
+    name.vt = VT_BSTR;
+    name.bstrVal = SysAllocString(L"SystemTray.NormalButton");
+    if (!name.bstrVal) return nullptr;
     com_ptr<IUIAutomationCondition> byClass, image;
     automation->CreatePropertyCondition(UIA_ClassNamePropertyId, name, byClass.put());
     VariantClear(&name);
-    VARIANT type;
-    VariantInit(&type);
-    type.vt = VT_I4;type.lVal = UIA_ImageControlTypeId;
+    VARIANT type{};
+    type.vt = VT_I4;
+    type.lVal = UIA_ImageControlTypeId;
     automation->CreatePropertyCondition(UIA_ControlTypePropertyId, type, image.put());
     com_ptr<IUIAutomationCacheRequest> cache;
-    if(!byClass||!image||FAILED(automation->CreateCacheRequest(cache.put()))||!cache||FAILED(cache->AddProperty(UIA_BoundingRectanglePropertyId)))return nullptr;
-    const auto started=GetTickCount64();
-    for(HWND host : {bridge,tray}) {
-        if(!host)continue;
-        if(GetTickCount64()-started>=700)break;
+    if (!byClass || !image || FAILED(automation->CreateCacheRequest(cache.put())) || !cache) return nullptr;
+    for (const auto property : {UIA_BoundingRectanglePropertyId, UIA_AutomationIdPropertyId,
+             UIA_ProcessIdPropertyId, UIA_ControlTypePropertyId, UIA_IsEnabledPropertyId})
+        if (FAILED(cache->AddProperty(property))) return nullptr;
+
+    std::vector<TrayChevronCandidate> candidates;
+    std::vector<com_ptr<IUIAutomationElement>> peers;
+    unsigned inspected = 0;
+    for (const HWND host : hosts) {
+        if (host == tray && !candidates.empty()) break;
+        if (GetTickCount64() >= deadline || TrayWindowProcess(host) != owner) return nullptr;
         com_ptr<IUIAutomationElement> root;
         com_ptr<IUIAutomationElementArray> buttons;
-        int count=0;
-        if(FAILED(automation->ElementFromHandle(host,root.put()))||!root||GetTickCount64()-started>=700||
-           FAILED(root->FindAllBuildCache(TreeScope_Descendants,byClass.get(),cache.get(),buttons.put()))||!buttons||
-           FAILED(buttons->get_Length(&count)))continue;
-        std::vector<std::pair<LONG,com_ptr<IUIAutomationElement>>> candidates;
-        for(int i=0;i<count;++i){
+        int count = 0;
+        if (FAILED(automation->ElementFromHandle(host, root.put())) || !root || GetTickCount64() >= deadline ||
+            FAILED(root->FindAllBuildCache(TreeScope_Descendants, byClass.get(), cache.get(), buttons.put())) ||
+            !buttons || FAILED(buttons->get_Length(&count))) continue;
+        if (count < 0 || count > 128) return nullptr;
+        for (int i = 0; i < count; ++i) {
+            if (GetTickCount64() >= deadline) return nullptr;
             com_ptr<IUIAutomationElement> button;
             RECT bounds{};
-            if(SUCCEEDED(buttons->GetElement(i,button.put()))&&button&&SUCCEEDED(button->get_CachedBoundingRectangle(&bounds))&&!IsRectEmpty(&bounds))
-                candidates.emplace_back(bounds.left,std::move(button));
-        }
-        std::stable_sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.first<b.first;});
-        for(const auto& [left,button]:candidates){
-            if(GetTickCount64()-started>=700)break;
-            com_ptr<IUIAutomationElement> child;
-            if(FAILED(button->FindFirst(TreeScope_Descendants,image.get(),child.put()))||child)continue;
-            com_ptr<IUIAutomationInvokePattern> invoke;
-            if(SUCCEEDED(button->GetCurrentPatternAs(UIA_InvokePatternId,IID_PPV_ARGS(invoke.put())))&&invoke)return invoke;
+            int pid = 0;
+            CONTROLTYPEID control = 0;
+            BOOL enabled = FALSE;
+            ChevronText id;
+            if (FAILED(buttons->GetElement(i, button.put())) || !button ||
+                FAILED(button->get_CachedProcessId(&pid)) || static_cast<DWORD>(pid) != owner ||
+                FAILED(button->get_CachedControlType(&control)) || control != UIA_ButtonControlTypeId ||
+                FAILED(button->get_CachedBoundingRectangle(&bounds)) || IsRectEmpty(&bounds) ||
+                FAILED(button->get_CachedAutomationId(&id.value)) || FAILED(button->get_CachedIsEnabled(&enabled))) continue;
+            TrayChevronCandidate entry{static_cast<int>(bounds.left), static_cast<int>(bounds.right),
+                std::wstring(id.View()), false, enabled != FALSE, false};
+            if (IsSpecificTrayChevronId(id.View()) || IsGenericTrayButtonId(id.View())) {
+                if (++inspected > 12 || GetTickCount64() >= deadline) return nullptr;
+                com_ptr<IUIAutomationElement> child;
+                if (FAILED(button->FindFirst(TreeScope_Descendants, image.get(), child.put()))) return nullptr;
+                entry.hasImage = static_cast<bool>(child);
+                if (!entry.hasImage) {
+                    ChevronText label;
+                    if (GetTickCount64() >= deadline || FAILED(button->get_CurrentName(&label.value))) return nullptr;
+                    entry.namedChevron = IsTrayChevronName(label.View());
+                }
+            } else if (id.View() != L"NotifyItemIcon") continue;
+            candidates.push_back(std::move(entry));
+            peers.push_back(std::move(button));
         }
     }
-    return nullptr;
+    const bool rtl = (GetWindowLongPtrW(tray, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) != 0;
+    const int chosen = ChooseTrayChevron(candidates, rtl);
+    if (chosen < 0 || GetTickCount64() >= deadline || TrayWindowProcess(tray) != owner) return nullptr;
+    com_ptr<IUIAutomationInvokePattern> invoke;
+    if (FAILED(peers[chosen]->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(invoke.put()))) ||
+        GetTickCount64() >= deadline || TrayWindowProcess(tray) != owner) return nullptr;
+    return invoke;
 }
 bool VisibleTrayWindow(HWND window) {
     if (!window || !IsWindowVisible(window) || IsIconic(window)) return false;
@@ -539,7 +585,7 @@ bool OpenTrayOverflow(POINT anchor, TrayPlacement placement) {
     HWND overflow=VisibleOverflow();
     bool invoked=false;
     if(!overflow){
-        if(const HWND chevron=Win10Chevron())
+        if(const HWND chevron=Win10Chevron(tray))
             invoked=SendMessageTimeoutW(chevron,BM_CLICK,0,0,SMTO_ABORTIFHUNG,500,nullptr)!=0;
         else {
             const HRESULT apartment=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
