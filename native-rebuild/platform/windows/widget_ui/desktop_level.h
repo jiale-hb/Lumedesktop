@@ -522,6 +522,11 @@ public:
                                           WINEVENT_OUTOFCONTEXT);
         locationHook_ = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, Location, 0, 0,
                                       WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        // An Explorer-owned dialog (for example the removable-drive scan
+        // prompt) can appear directly above the desktop host, underneath the
+        // Lume desktop layer. Notice any such top-level window and yield.
+        foreignHook_ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, ForeignShow, 0, 0,
+                                       WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         Sweep();
         return true;
     }
@@ -534,12 +539,34 @@ public:
         if (hook_) { UnhookWinEvent(hook_); hook_ = nullptr; }
         if (foregroundHook_) { UnhookWinEvent(foregroundHook_); foregroundHook_ = nullptr; }
         if (locationHook_) { UnhookWinEvent(locationHook_); locationHook_ = nullptr; }
+        if (foreignHook_) { UnhookWinEvent(foreignHook_); foreignHook_ = nullptr; }
         if (window_) { DestroyWindow(window_); window_ = nullptr; }
         if (current_ == this) current_ = nullptr;
     }
 private:
     static constexpr UINT_PTR SweepTimer = 1, SettleTimer = 2, DesktopTimer = 3, PolicyTimer = 4;
-    static constexpr UINT PolicyMessage = WM_APP + 0x7d1;
+    static constexpr UINT PolicyMessage = WM_APP + 0x7d1, ForeignShowMessage = WM_APP + 0x7d2;
+    // A new foreign top-level window appeared in the normal band. Windows
+    // usually activates it at the very top, where the usual widget placement
+    // already keeps Lume below it. An owned system dialog (for example
+    // Explorer's removable-drive scan prompt) can instead be inserted just
+    // above the desktop host, underneath the Lume layer, without changing the
+    // foreground. Restack on every foreign top-level show: Place() then moves
+    // the widgets below that dialog if it ended up under them.
+    static bool ForeignTopLevel(HWND window) {
+        if (!window || GetAncestor(window, GA_ROOT) != window) return false;
+        if (!IsWindowVisible(window) || IsIconic(window)) return false;
+        if (IsDesktopWidget(window) || SurfaceOwner(window)) return false;
+        if (GetPropW(window, lume::window_ids::LayerRoleProp)) return false;
+        if (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) return false;
+        const HWND host = Host();
+        return host && Above(window, host);
+    }
+    static void CALLBACK ForeignShow(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG, DWORD, DWORD) {
+        if (!current_ || object != OBJID_WINDOW || current_->foreignPending_) return;
+        if (!ForeignTopLevel(window)) return;
+        current_->foreignPending_ = PostMessageW(current_->window_, ForeignShowMessage, 0, 0) != FALSE;
+    }
     static void CALLBACK Location(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG, DWORD, DWORD) {
         if (!current_ || current_->policyPending_ || object != OBJID_WINDOW || window != GetForegroundWindow()) return;
         // Fullscreen protection only changes when the foreground window covers a
@@ -642,6 +669,12 @@ private:
             }
             return 0;
         }
+        if (message == ForeignShowMessage) {
+            self->foreignPending_ = false;
+            window_layer::Refresh();
+            RequestAll(true);
+            return 0;
+        }
         if (message == self->taskbarCreated_ && self->taskbarCreated_) {
             self->Hook(); self->Sweep(); return 0;
         }
@@ -664,10 +697,10 @@ private:
     }
     static inline Watcher* current_ = nullptr;
     HWND window_ = nullptr;
-    HWINEVENTHOOK hook_ = nullptr, foregroundHook_ = nullptr, locationHook_ = nullptr;
+    HWINEVENTHOOK hook_ = nullptr, foregroundHook_ = nullptr, locationHook_ = nullptr, foreignHook_ = nullptr;
     DWORD hookProcess_ = 0;
     UINT taskbarCreated_ = 0;
     unsigned sweeps_ = 0;
-    bool policyPending_ = false, slowPolicy_ = false;
+    bool policyPending_ = false, slowPolicy_ = false, foreignPending_ = false;
 };
 }  // namespace lume::platform::windows::desktop_level
