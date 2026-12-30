@@ -20,7 +20,8 @@ void WarmOrganizerShellContextMenuHost();
 void StopOrganizerShellContextMenuHost();
 // Runs the Windows Shell context menu outside LumeShell so third-party
 // context-menu extensions cannot block or crash the application.
-bool ShowOrganizerShellContextMenu(HWND owner,POINT screenPoint,const std::vector<std::wstring>& paths);
+bool ShowOrganizerShellContextMenu(HWND owner,POINT screenPoint,const std::vector<std::wstring>& paths,
+                                     std::uint32_t extras=0);
 // Posts DockShellMenuResultMessage to reply with the request token and selected action.
 bool ShowDockShellContextMenu(HWND owner,POINT screenPoint,const std::wstring& path,
                              DockShellMenuOptions options,HWND reply,UINT_PTR token);

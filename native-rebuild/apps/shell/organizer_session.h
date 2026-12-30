@@ -35,6 +35,11 @@ public:
     // of the organizer's first set. changed: the settings page now shows
     // another window.
     void SetGlassHandlers(std::function<void(uint32_t scope)> inherit,std::function<void()> changed);
+    // Organizer item context actions wired to the Dock and launchpad.
+    // Paths are normalized UTF-8 local paths, as stored in the organizer state.
+    void SetDockActions(std::function<bool(const std::string&)> pinToDock,
+        std::function<bool(const std::string&)> addToLaunchpad,
+        std::function<void(const std::string& oldPath,const std::string& newPath)> renamed);
     // The glass scope of the window the settings page shows.
     uint32_t SelectedGlassScope()const;
     std::optional<std::wstring> HandlePage(ui::PageCommand);

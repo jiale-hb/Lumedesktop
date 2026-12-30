@@ -9,6 +9,8 @@
 #include "platform/windows/organizer/shell_drag.h"
 #include "platform/windows/organizer/organizer_icon_protocol.h"
 #include "platform/windows/organizer/organizer_icon_client.h"
+#include "platform/windows/organizer/item_rename.h"
+#include "platform/windows/organizer/item_rename_dialog.h"
 #include "platform/windows/organizer/organizer_drop_target.h"
 #include "platform/windows/organizer/organizer_motion.h"
 #include "platform/windows/organizer/desktop_organizer_source.h"
@@ -1061,6 +1063,42 @@ struct OrganizerSession::Impl {
             });
             owner.Publish(!ok);
         }
+        void RenameItem(const std::string& sourcePath){
+            if(owner.stopped||owner.applying||sourcePath.empty())return;
+            const auto oldWide=Wide(sourcePath);
+            const std::filesystem::path source(oldWide);
+            if(!source.has_filename()||!source.has_parent_path())return;
+            const bool lnk=_wcsicmp(source.extension().c_str(),L".lnk")==0;
+            std::string renamed;
+            ItemRenameDialog::Show(window.Handle(),oldWide,false,[&](const std::wstring& edited){
+                const auto target=ItemRenameTarget(oldWide,edited,lnk);
+                if(!target)return false;
+                if(*target==oldWide)return true;
+                if(!RenameFileNoReplace(oldWide,*target))return false;
+                renamed=OrganizerUtf8(*target);
+                return true;
+            });
+            if(renamed.empty()||owner.stopped)return;
+            const auto normalized=organizer::NormalizeLocalPath(renamed);
+            if(!normalized){owner.desktopSource.Refresh();return;}
+            const auto newPath=*normalized;
+            const bool ok=owner.Apply([&](organizer::State& state){
+                organizer::RenameItemPaths(state,sourcePath,newPath,PathKey);
+            });
+            if(owner.dockRenamed)owner.dockRenamed(sourcePath,newPath);
+            if(owner.stopped)return;
+            owner.desktopSource.Refresh();
+            owner.Publish(!ok);
+        }
+        void ItemShellCommand(UINT command,std::intptr_t token){
+            if(owner.stopped)return;
+            const auto itemPath=shellMenuPath;
+            shellMenuPath.clear();shellMenuToken=0;
+            if(command==0||itemPath.empty()||token!=organizer_icon_ipc::PathToken(Wide(itemPath)))return;
+            if(command==organizer_icon_ipc::ShellCommandRename)RenameItem(itemPath);
+            else if(command==organizer_icon_ipc::ShellCommandAddToDock){if(owner.addToDock)owner.addToDock(itemPath);}
+            else if(command==organizer_icon_ipc::ShellCommandAddToLaunchpad){if(owner.addToLaunchpad)owner.addToLaunchpad(itemPath);}
+        }
         void Menu(LPARAM l){
             POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
             const bool keyboardInvocation=point.x==-1&&point.y==-1;
@@ -1126,10 +1164,13 @@ struct OrganizerSession::Impl {
                 }
                 std::vector<std::wstring> shellPaths;shellPaths.reserve(paths.size());
                 for(const auto& itemPath:paths)shellPaths.push_back(Wide(itemPath));
+                shellMenuPath=paths.size()==1?paths.front():std::string{};
+                shellMenuToken=shellMenuPath.empty()?0:organizer_icon_ipc::PathToken(Wide(shellMenuPath));
                 menu=true;
                 const bool shown=owner.shellContextMenu(window.Handle(),point,shellPaths);
                 if(!shown&&paths.size()>1){
                     SelectFocus(index);window.Paint();
+                    shellMenuPath=c->items[index].path;shellMenuToken=organizer_icon_ipc::PathToken(Wide(shellMenuPath));
                     owner.shellContextMenu(window.Handle(),point,{Wide(c->items[index].path)});
                 }
                 menu=false;
@@ -1261,7 +1302,11 @@ struct OrganizerSession::Impl {
                 window.Paint();return 0;
             }
             if(message==WM_CONTEXTMENU){Menu(l);return 0;}
-            if(message==organizer_icon_ipc::ContextMenuFinishedMessage){owner.desktopSource.Refresh();return 0;}
+            if(message==organizer_icon_ipc::ContextMenuFinishedMessage){
+                if(w)ItemShellCommand(static_cast<UINT>(w),static_cast<std::intptr_t>(l));
+                else {shellMenuPath.clear();shellMenuToken=0;}
+                owner.desktopSource.Refresh();return 0;
+            }
             if(message==WM_TIMER&&w==DropHoverTimer){
                 if(!dropHoverPending)return 0;
                 if(GetTickCount64()<dropHoverDue)return 0;
@@ -1614,6 +1659,7 @@ struct OrganizerSession::Impl {
         ULONGLONG dropHoverDue=0;
         float searchRestoreScroll=0;std::map<std::string,float> tabScrollPositions;
         ULONGLONG lastMotionTick=0,lastScrollTick=0;
+        std::string shellMenuPath;std::intptr_t shellMenuToken=0;
         HWND editor=nullptr;UINT editorKind=0;WNDPROC editorProcedure=nullptr;HFONT font=nullptr;
         unsigned editorDpi=0;UINT editorCaretInterval=0;COLORREF editorMatte=0;
         bool editorPaintPending=false,editorPainting=false,editorCaretVisible=true;
@@ -1644,8 +1690,14 @@ struct OrganizerSession::Impl {
         };
         if(!this->shellContextMenu){
             ownsShellContextMenuHost=true;
-            this->shellContextMenu=[](HWND hwnd,POINT point,const std::vector<std::wstring>& paths){
-                return ShowOrganizerShellContextMenu(hwnd,point,paths);
+            this->shellContextMenu=[this](HWND hwnd,POINT point,const std::vector<std::wstring>& paths){
+                std::uint32_t extras=0;
+                if(paths.size()==1){
+                    extras=organizer_icon_ipc::ShellMenuExtraRename;
+                    if(this->addToDock)extras|=organizer_icon_ipc::ShellMenuExtraAddToDock;
+                    if(this->addToLaunchpad)extras|=organizer_icon_ipc::ShellMenuExtraAddToLaunchpad;
+                }
+                return ShowOrganizerShellContextMenu(hwnd,point,paths,extras);
             };
         }
     }
@@ -2169,6 +2221,8 @@ struct OrganizerSession::Impl {
     }
     void Shutdown(){if(stopped)return;stopped=true;desktopSource.Stop();pendingMerge.reset();for(auto& pair:entries)pair.second->Stop();entries.clear();retired.clear();if(ownsShellContextMenuHost)StopOrganizerShellContextMenuHost();}
     HINSTANCE instance;std::string path,error;Notify notify;std::function<void()> openSettings;OpenTarget open;DragTargets drag;ShellContextMenu shellContextMenu;MaterialSelectionHandler materialSelection;
+    std::function<bool(const std::string&)> addToDock,addToLaunchpad;
+    std::function<void(const std::string&,const std::string&)> dockRenamed;
     LocalSettingsFileStore localFiles;organizer::Store store;organizer::LoadedState loaded;organizer::State state;
     std::map<std::string,std::unique_ptr<Entry>> entries;bool stopped=false,applying=false,ownsShellContextMenuHost=false;
     bool exporting=false;std::optional<std::string> exportDropCollection;
@@ -2196,6 +2250,11 @@ bool OrganizerSession::Restore(){return impl_->Restore();}
 void OrganizerSession::SetMaterialSelectionHandler(MaterialSelectionHandler handler){impl_->materialSelection=std::move(handler);}
 void OrganizerSession::SetGlassHandlers(std::function<void(uint32_t)> inherit,std::function<void()> changed){
     impl_->glassInherit=std::move(inherit);impl_->glassChanged=std::move(changed);
+}
+void OrganizerSession::SetDockActions(std::function<bool(const std::string&)> pinToDock,
+    std::function<bool(const std::string&)> addToLaunchpad,
+    std::function<void(const std::string& oldPath,const std::string& newPath)> renamed){
+    impl_->addToDock=std::move(pinToDock);impl_->addToLaunchpad=std::move(addToLaunchpad);impl_->dockRenamed=std::move(renamed);
 }
 uint32_t OrganizerSession::SelectedGlassScope()const{return impl_->SelectedGlassScope();}
 std::optional<std::wstring> OrganizerSession::HandlePage(ui::PageCommand c){return impl_->HandlePage(c);}

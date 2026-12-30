@@ -223,7 +223,8 @@ bool ContainsMenuLabel(HMENU menu,const wchar_t* expected) {
 }
 bool ShowShellContextMenu(HWND parent,POINT point,const std::vector<std::wstring>& paths,
                           bool probeOnly=false,DockShellMenuOptions dock={},
-                          long* dockPhase=nullptr,std::uint32_t* dockSelected=nullptr) {
+                          long* dockPhase=nullptr,std::uint32_t* dockSelected=nullptr,
+                          std::uint32_t extras=0) {
     if((!probeOnly&&!IsWindow(parent))||paths.empty()||paths.size()>MaxShellContextPaths)return false;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE);
@@ -255,6 +256,16 @@ bool ShowShellContextMenu(HWND parent,POINT point,const std::vector<std::wstring
         return false;
     }
     const auto nativeCount=GetMenuItemCount(menu);
+    if(!dock.actions&&extras&&paths.size()==1){
+        bool extrasOk=AppendMenuW(menu,MF_SEPARATOR,0,nullptr)!=FALSE;
+        if(extrasOk&&(extras&ShellMenuExtraRename))
+            extrasOk=AppendMenuW(menu,MF_STRING,static_cast<UINT>(ShellCommandRename),L"重命名")!=FALSE;
+        if(extrasOk&&(extras&ShellMenuExtraAddToDock))
+            extrasOk=AppendMenuW(menu,MF_STRING,static_cast<UINT>(ShellCommandAddToDock),L"固定到 Dock")!=FALSE;
+        if(extrasOk&&(extras&ShellMenuExtraAddToLaunchpad))
+            extrasOk=AppendMenuW(menu,MF_STRING,static_cast<UINT>(ShellCommandAddToLaunchpad),L"加入启动台")!=FALSE;
+        if(!extrasOk){DestroyMenu(menu);return false;}
+    }
     if(dock.actions&&(!AppendMenuW(menu,MF_SEPARATOR,0,nullptr)||!AppendDockShellMenu(menu,dock,DockCommandBase))){
         DestroyMenu(menu);return false;
     }
@@ -302,7 +313,13 @@ bool ShowShellContextMenu(HWND parent,POINT point,const std::vector<std::wstring
     }
     SetWindowLongPtrW(menuOwner,GWLP_USERDATA,0);
     DestroyMenu(menu);DestroyWindow(menuOwner);
-    if(!dock.actions&&IsWindow(parent))PostMessageW(parent,ContextMenuFinishedMessage,0,0);
+    if(!dock.actions&&IsWindow(parent)){
+        WPARAM custom=0;
+        if(selected==ShellCommandRename||selected==ShellCommandAddToDock||selected==ShellCommandAddToLaunchpad)
+            custom=selected;
+        PostMessageW(parent,ContextMenuFinishedMessage,custom,
+            custom?PathToken(paths.front()):0);
+    }
     return true;
 }
 bool ReadShellContextRequest(const Message& message,HWND& owner,POINT& point,
@@ -349,9 +366,10 @@ int ServeShellContextMenuRequests(HANDLE mapping,HANDLE request,HANDLE reply,HAN
             const DockShellMenuOptions options{message->dockActions,static_cast<DockShellMenuAction>(message->dockMaterial),
                                                message->dockEnglish!=0};
             bool shown=false;
+            const auto extras=!dock&&message->operation==Operation::ShellContextMenu?message->menuExtras:0u;
             if(valid&&(!dock||(paths.size()==1&&ValidDockShellMenuOptions(options))))
                 shown=ShowShellContextMenu(owner,point,paths,false,dock?options:DockShellMenuOptions{},
-                    dock?&message->dockPhase:nullptr,dock?&message->dockSelected:nullptr);
+                    dock?&message->dockPhase:nullptr,dock?&message->dockSelected:nullptr,extras);
             message->result=shown?Result::Ready:Result::Missing;
             if(!SetEvent(reply)){result=5;break;}
             continue;

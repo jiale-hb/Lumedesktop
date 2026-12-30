@@ -397,6 +397,54 @@ Change RemoveItem(State& state,std::string_view collectionId,std::string_view id
     if(item.desktop)DismissDesktopPath(state,item.path);
     return Change::Changed;
 }
+Change RenameItemPaths(State& state,std::string_view oldPath,std::string_view newPath,const TextKey& pathKey){
+    if(!pathKey)return Change::Invalid;
+    const auto oldNormalized=NormalizeLocalPath(oldPath),newNormalized=NormalizeLocalPath(newPath);
+    if(!oldNormalized||*oldNormalized!=oldPath||!newNormalized||*newNormalized!=newPath)return Change::Invalid;
+    const auto oldKey=pathKey(*oldNormalized);if(oldKey.empty()||pathKey(*newNormalized).empty())return Change::Invalid;
+    if(*oldNormalized==*newNormalized)return Change::Unchanged;
+    bool changed=false;
+    // Replaces the item itself or a child beneath a renamed folder. Matching
+    // uses the platform key, so case-only edits preserve the stored spelling.
+    const auto replace=[&](std::string& path)->bool{
+        const auto key=pathKey(path);
+        if(key.empty())return false;
+        if(key==oldKey){path=*newNormalized;changed=true;return true;}
+        // A child path shares the old key as a complete path-segment prefix.
+        const auto slash=path.find('\\');
+        if(slash==std::string::npos)return false;
+        // Compare segment-wise by keys: walk each separator boundary.
+        std::size_t end=0;
+        while((end=path.find('\\',end+1))!=std::string::npos){
+            if(pathKey(std::string_view(path).substr(0,end))==oldKey){
+                path.replace(0,end,*newNormalized);changed=true;return true;
+            }
+        }
+        return false;
+    };
+    const auto remapList=[&](std::vector<std::string>& paths){
+        std::vector<std::string> unique;std::set<std::string> seen;unique.reserve(paths.size());
+        for(auto path:paths){
+            replace(path);
+            if(seen.insert(pathKey(path)).second)unique.push_back(std::move(path));
+            else changed=true;
+        }
+        if(unique.size()!=paths.size())paths=std::move(unique);
+        else for(std::size_t i=0;i<paths.size();++i)paths[i]=std::move(unique[i]);
+    };
+    for(auto& collection:state.collections){
+        for(auto& item:collection.items){
+            if(!replace(item.path))continue;
+            if(item.kind!=ItemKind::Folder)
+                item.kind=DisplayName(item.path,ItemKind::Shortcut)!=DisplayName(item.path,ItemKind::File)?
+                    ItemKind::Shortcut:ItemKind::File;
+            item.name=DisplayName(item.path,item.kind);
+        }
+        remapList(collection.dismissed);
+    }
+    remapList(state.newEntries.ignored);
+    return changed?Change::Changed:Change::Unchanged;
+}
 Change Reorder(Collection& collection,const std::vector<std::string>& order){
     if(order.size()!=collection.items.size())return Change::Invalid;
     std::unordered_map<std::string_view,std::size_t> positions;positions.reserve(collection.items.size());

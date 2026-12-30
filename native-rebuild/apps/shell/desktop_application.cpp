@@ -696,6 +696,10 @@ struct DesktopApplication::State {
         weather.SetMaterialSelectionHandler(selectMaterial);
         todayTodo.SetMaterialSelectionHandler(selectMaterial);
         organizer.SetMaterialSelectionHandler(selectMaterial);
+        organizer.SetDockActions(
+            [this](const std::string& path){return dock.AddPinned(path);},
+            [this](const std::string& path){return dock.AddToLaunchpad(path);},
+            [this](const std::string& oldPath,const std::string& newPath){dock.RenamePaths(oldPath,newPath);});
         dock.SetMaterialSelectionHandler(selectMaterial);
         dynamicIsland.SetMaterialSelectionHandler(selectMaterial);
         radial.SetMaterialSelectionHandler(selectMaterial);

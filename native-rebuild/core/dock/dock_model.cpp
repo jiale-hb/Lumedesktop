@@ -523,6 +523,65 @@ std::vector<Item> DockItems(const std::vector<std::string>& pinned, const std::v
     return items;
 }
 
+Change RenameItemPaths(Preferences& value, std::string_view oldPath, std::string_view newPath,
+                       const TextKey& pathKey) {
+    if (!pathKey) return Change::Invalid;
+    const auto oldNormalized = organizer::NormalizeLocalPath(oldPath);
+    const auto newNormalized = organizer::NormalizeLocalPath(newPath);
+    if (!oldNormalized || *oldNormalized != oldPath || !newNormalized || *newNormalized != newPath ||
+        oldNormalized->size() <= 3 || newNormalized->size() <= 3 ||
+        pathKey(*oldNormalized).empty() || pathKey(*newNormalized).empty() || !Valid(value, pathKey))
+        return Change::Invalid;
+    if (*oldNormalized == *newNormalized) return Change::Unchanged;
+    const auto oldKey = pathKey(*oldNormalized);
+    bool changed = false;
+    const auto replace = [&](std::string& path) -> bool {
+        const auto key = pathKey(path);
+        if (key.empty()) return false;
+        if (key == oldKey) { path = *newNormalized; changed = true; return true; }
+        std::size_t end = 0;
+        while ((end = path.find('\\', end + 1)) != std::string::npos) {
+            if (pathKey(std::string_view(path).substr(0, end)) == oldKey) {
+                path.replace(0, end, *newNormalized);
+                changed = true;
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto remap = [&](std::vector<std::string>& paths, std::set<std::string>& seen,
+                           bool collectionKeys = false, int* slot = nullptr) {
+        const auto originalSlot = slot ? *slot : 0;
+        int keptBeforeSlot = 0;
+        std::vector<std::string> unique;
+        unique.reserve(paths.size());
+        for (std::size_t i = 0; i < paths.size(); ++i) {
+            auto path = paths[i];
+            const bool collection = collectionKeys && IsCollectionKey(path);
+            if (!collection) replace(path);
+            const auto identity = collection ? "collection:" + path : pathKey(path);
+            if (seen.insert(identity).second) {
+                if (slot && i < static_cast<std::size_t>(originalSlot)) ++keptBeforeSlot;
+                unique.push_back(std::move(path));
+            } else changed = true;
+        }
+        paths = std::move(unique);
+        if (slot) *slot = std::min(keptBeforeSlot, static_cast<int>(paths.size()));
+    };
+    auto next = value;
+    std::set<std::string> seen;
+    remap(next.pinned, seen, false, &next.lumePosition);
+    seen.clear(); remap(next.added, seen);
+    seen.clear(); remap(next.order, seen, true);
+    seen.clear(); remap(next.removed, seen);
+    seen.clear();
+    for (auto& collection : next.collections) remap(collection.paths, seen);
+    if (!changed) return Change::Unchanged;
+    if (!Valid(next, pathKey)) return Change::Invalid;
+    value = std::move(next);
+    return Change::Changed;
+}
+
 Change Pin(Preferences& value, std::string_view path, const TextKey& pathKey) {
     const auto normalized = organizer::NormalizeLocalPath(path);
     if (!normalized || !pathKey || pathKey(*normalized).empty()) return Change::Invalid;

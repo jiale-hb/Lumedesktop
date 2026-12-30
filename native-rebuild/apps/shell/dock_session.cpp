@@ -1196,6 +1196,32 @@ struct DockSession::Impl {
     }
     void Changed(bool saved) { if (notify) notify(State(saved, saved), !saved); }
     void Update(dock::Preferences next) { const bool saved = Apply(std::move(next)); Changed(saved); }
+    bool AddPinned(const std::string& path) {
+        if (stopped || applying || path.empty()) return false;
+        auto next = prefs;
+        const auto change = dock::Pin(next, path, pathKey);
+        if (change == dock::Change::Invalid || change == dock::Change::Limit) { error = "limit"; Changed(false); return false; }
+        if (change == dock::Change::Unchanged) return true;
+        const bool saved = Apply(std::move(next)); Changed(saved); return saved;
+    }
+    bool AddToLaunchpad(const std::string& path) {
+        if (stopped || applying || path.empty()) return false;
+        auto next = prefs;
+        const auto change = dock::Add(next, {path}, pathKey);
+        if (change == dock::Change::Invalid || change == dock::Change::Limit) { error = "limit"; Changed(false); return false; }
+        if (change == dock::Change::Unchanged) return true;
+        const bool saved = Apply(std::move(next)); Changed(saved); return saved;
+    }
+    bool RenamePaths(const std::string& oldPath, const std::string& newPath) {
+        if (stopped || applying || oldPath.empty() || newPath.empty() || oldPath == newPath) return true;
+        auto next = prefs;
+        const auto change = dock::RenameItemPaths(next, oldPath, newPath, pathKey);
+        if (change == dock::Change::Invalid) { error = "invalid"; Changed(false); return false; }
+        if (change == dock::Change::Unchanged) return true;
+        const bool saved = Apply(std::move(next));
+        if (!saved) Changed(false);
+        return saved;
+    }
     bool ToggleLaunchpad() {
         if (!prefs.launchpadEnabled || !ActiveDock().Visible()) return false;
         collectionPopup.Hide();
@@ -2012,6 +2038,9 @@ bool DockSession::Running() const { return impl_->Running(); }
 HWND DockSession::Handle() const { return impl_->ActiveDock().Handle(); }
 void DockSession::SetGameIdle(bool idle) { impl_->SetGameIdle(idle); }
 void DockSession::Refresh() { impl_->Refresh(); }
+bool DockSession::AddPinned(const std::string& path) { return impl_->AddPinned(path); }
+bool DockSession::AddToLaunchpad(const std::string& path) { return impl_->AddToLaunchpad(path); }
+bool DockSession::RenamePaths(const std::string& oldPath, const std::string& newPath) { return impl_->RenamePaths(oldPath, newPath); }
 bool DockSession::ToggleLaunchpad() { return impl_->ToggleLaunchpad(); }
 const dock::Preferences& DockSession::Snapshot() const { return impl_->prefs; }
 void DockSession::Shutdown() { impl_->Shutdown(); }

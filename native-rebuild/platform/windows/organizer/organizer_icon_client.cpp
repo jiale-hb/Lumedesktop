@@ -98,7 +98,8 @@ public:
         } catch(...) {}
     }
     bool Submit(HWND owner,POINT point,const std::vector<std::wstring>& paths,
-                DockShellMenuOptions dock={},HWND dockReply=nullptr,UINT_PTR token=0) {
+                DockShellMenuOptions dock={},HWND dockReply=nullptr,UINT_PTR token=0,
+                std::uint32_t shellExtras=0) {
         using namespace organizer_icon_ipc;
         std::thread starter;
         {
@@ -126,6 +127,7 @@ public:
         message_->menuPathCount=static_cast<std::uint32_t>(paths.size());
         message_->menuPathLength=static_cast<std::uint32_t>(length);
         message_->result=Result::Pending;
+        message_->menuExtras=dockReply?0u:shellExtras;
         if(dockReply){
             message_->dockActions=dock.actions;
             message_->dockMaterial=static_cast<std::uint32_t>(dock.material);
@@ -322,9 +324,10 @@ bool ShowOrganizerShellContextMenuOneShot(HWND owner,POINT screenPoint,
 }
 }
 
-bool ShowOrganizerShellContextMenu(HWND owner,POINT screenPoint,const std::vector<std::wstring>& paths) {
+bool ShowOrganizerShellContextMenu(HWND owner,POINT screenPoint,const std::vector<std::wstring>& paths,
+                                    std::uint32_t extras) {
     if(!IsWindow(owner)||paths.empty()||paths.size()>organizer_icon_ipc::MaxShellContextPaths)return false;
-    if(shellContextMenuHost.Submit(owner,screenPoint,paths))return true;
+    if(shellContextMenuHost.Submit(owner,screenPoint,paths,{},nullptr,0,extras))return true;
     return ShowOrganizerShellContextMenuOneShot(owner,screenPoint,paths);
 }
 

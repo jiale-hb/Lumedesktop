@@ -183,6 +183,8 @@ std::vector<Item> DockItemsFor(const Preferences&, const std::vector<std::string
                             const std::map<std::string, std::vector<std::string>>& collectionTargets = {});
 
 enum class Change { Invalid, Unchanged, Changed, Limit };
+// Updates saved references after the platform renamed a file or folder.
+Change RenameItemPaths(Preferences&, std::string_view oldPath, std::string_view newPath, const TextKey& pathKey);
 Change Pin(Preferences&, std::string_view path, const TextKey& pathKey);
 Change Unpin(Preferences&, std::string_view path, const TextKey& pathKey);
 bool IsPinned(const Preferences&, std::string_view path, const TextKey& pathKey);

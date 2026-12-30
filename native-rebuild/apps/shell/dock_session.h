@@ -45,6 +45,10 @@ public:
     std::wstring State() const;
     bool Running() const;
     HWND Handle() const;
+    // Item actions requested from the organizer context menu.
+    bool AddPinned(const std::string& path);
+    bool AddToLaunchpad(const std::string& path);
+    bool RenamePaths(const std::string& oldPath, const std::string& newPath);
     // Re-reads running programs and the manager state (Lume's dot).
     void Refresh();
     void SetGameIdle(bool idle);
